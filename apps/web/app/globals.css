@@ -165,3 +165,13 @@
 .cryosearch-theme .hover\:to-rose-500:hover {
 	--tw-gradient-to: #333333 var(--tw-gradient-to-position);
 }
+
+/* Long option labels and fixed-size fields must never push a phone layout wider
+   than the screen. */
+@layer base {
+  select,
+  input,
+  textarea {
+    max-width: 100%;
+  }
+}

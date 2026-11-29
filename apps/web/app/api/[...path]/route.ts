@@ -14,10 +14,38 @@ function getApiOrigin() {
 
 export const dynamic = "force-dynamic";
 
-async function proxy(request: NextRequest, path: string[]) {
-  const apiOrigin = getApiOrigin();
-  const url = new URL(path.join("/"), `${apiOrigin}/`);
+/**
+ * Build the upstream address by changing only the path of the API origin. A
+ * request such as /api/http:/attacker.example must never choose another host,
+ * because the caller's cookies are forwarded with it.
+ */
+function upstreamUrl(request: NextRequest) {
+  const url = new URL(getApiOrigin());
+  const suffix = request.nextUrl.pathname.replace(/^\/api(?=\/|$)/, "");
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/${suffix.replace(/^\/+/, "")}`;
   url.search = request.nextUrl.search;
+  return url;
+}
+
+/** Changes may only be requested by pages served from this site. */
+function isCrossSiteWrite(request: NextRequest) {
+  if (request.method === "GET" || request.method === "HEAD") return false;
+  if (request.headers.get("sec-fetch-site") === "cross-site") return true;
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  try {
+    return new URL(origin).host !== host;
+  } catch {
+    return true;
+  }
+}
+
+async function proxy(request: NextRequest) {
+  if (isCrossSiteWrite(request)) {
+    return NextResponse.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+  }
+  const url = upstreamUrl(request);
 
   const headers = new Headers();
   const cookie = request.headers.get("cookie");
@@ -32,6 +60,20 @@ async function proxy(request: NextRequest, path: string[]) {
   const requestContentType = request.headers.get("content-type");
   if (requestContentType) {
     headers.set("content-type", requestContentType);
+  }
+  for (const name of ["x-forwarded-for", "x-real-ip", "user-agent", "x-csrf-token", "x-razorpay-signature"]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  // Tells the API this came from a web page, so tokens stay in HttpOnly cookies.
+  headers.set("x-browser-client", "web");
+  // Lets the API trust the visitor address for rate limits and records.
+  const proxySecret = process.env.PROXY_SHARED_SECRET;
+  const clientIp =
+    request.headers.get("x-real-ip") || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (proxySecret && clientIp) {
+    headers.set("x-proxy-secret", proxySecret);
+    headers.set("x-client-ip", clientIp);
   }
   const accept = request.headers.get("accept");
   if (accept) {
@@ -79,6 +121,9 @@ async function proxy(request: NextRequest, path: string[]) {
     "content-disposition",
     "cache-control",
     "x-content-type-options",
+    "content-security-policy",
+    "x-preview-only",
+    "retry-after",
   ];
 
   for (const headerName of passthroughHeaders) {
@@ -105,31 +150,22 @@ async function proxy(request: NextRequest, path: string[]) {
   return response;
 }
 
-type RouteContext = {
-  params: Promise<{ path: string[] }>;
-};
-
-export async function GET(request: NextRequest, context: RouteContext) {
-  const { path } = await context.params;
-  return proxy(request, path);
+export async function GET(request: NextRequest) {
+  return proxy(request);
 }
 
-export async function POST(request: NextRequest, context: RouteContext) {
-  const { path } = await context.params;
-  return proxy(request, path);
+export async function POST(request: NextRequest) {
+  return proxy(request);
 }
 
-export async function PUT(request: NextRequest, context: RouteContext) {
-  const { path } = await context.params;
-  return proxy(request, path);
+export async function PUT(request: NextRequest) {
+  return proxy(request);
 }
 
-export async function PATCH(request: NextRequest, context: RouteContext) {
-  const { path } = await context.params;
-  return proxy(request, path);
+export async function PATCH(request: NextRequest) {
+  return proxy(request);
 }
 
-export async function DELETE(request: NextRequest, context: RouteContext) {
-  const { path } = await context.params;
-  return proxy(request, path);
+export async function DELETE(request: NextRequest) {
+  return proxy(request);
 }

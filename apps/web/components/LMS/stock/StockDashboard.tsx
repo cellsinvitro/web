@@ -251,7 +251,7 @@ export default function StockDashboard({ onNavigate, onSelectItem }: StockDashbo
       </section>
 
       {/* Charts */}
-      <section className="grid gap-6 lg:grid-cols-3">
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <h3 className="mb-4 text-sm font-semibold text-slate-700">Stock by Category</h3>
           <div className="h-52">
@@ -277,7 +277,7 @@ export default function StockDashboard({ onNavigate, onSelectItem }: StockDashbo
       </section>
 
       {/* Near Expiry + Low Stock */}
-      <section className="grid gap-6 lg:grid-cols-2">
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Near Expiry */}
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-4 flex items-center justify-between">

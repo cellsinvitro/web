@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile, unlink, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { storagePath } from "./storage-path.js";
+import { assertSafeUpload } from "./file-check.js";
 import {
   deleteCloudinaryImage,
   isCloudinaryConfigured,
@@ -73,17 +75,17 @@ export async function saveStudyMaterialFile(
   data: Buffer
 ) {
   await ensureUploadDir();
-  const filePath = path.join(UPLOAD_DIR, storageKey);
+  const filePath = storagePath(UPLOAD_DIR, storageKey);
   await writeFile(filePath, data);
 }
 
 export async function readStudyMaterialFile(storageKey: string) {
-  const filePath = path.join(UPLOAD_DIR, storageKey);
+  const filePath = storagePath(UPLOAD_DIR, storageKey);
   return readFile(filePath);
 }
 
 export async function deleteStudyMaterialFile(storageKey: string) {
-  const filePath = path.join(UPLOAD_DIR, storageKey);
+  const filePath = storagePath(UPLOAD_DIR, storageKey);
   try {
     await unlink(filePath);
   } catch {
@@ -96,6 +98,7 @@ export async function storeStudyMaterialFile(
   mimeType: string,
   data: Buffer
 ) {
+  await assertSafeUpload(data, [mimeType].filter((type) => ALLOWED_MIME_TYPES.has(type)));
   if (isImageMimeType(mimeType)) {
     if (!isCloudinaryConfigured()) {
       throw new Error(
@@ -107,7 +110,8 @@ export async function storeStudyMaterialFile(
     return toCloudinaryStorageKey(uploadResult.public_id);
   }
 
-  const extension = getFileExtension(fileName, mimeType);
+  // The extension follows the verified type, never the uploaded name.
+  const extension = getFileExtension("", mimeType);
   const storageKey = `${randomUUID()}${extension}`;
   await saveStudyMaterialFile(storageKey, data);
   return storageKey;

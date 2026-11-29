@@ -50,6 +50,13 @@ model User {
   toolDailyUsages        ToolDailyUsage[]
   toolQuotaOverride      UserToolQuotaOverride?
   toolSubscriptionAudits ToolSubscriptionAudit[] @relation("ToolAuditActor")
+  activityEvents         ActivityEvent[]
+  sessions               Session[]
+  /// Admin two-factor sign-in. The secret is stored encrypted.
+  totpSecret             String?
+  totpEnabledAt          DateTime?
+  totpLastStep           Int?
+  recoveryCodes          String[]                @default([])
 }
 
 model MaintenanceRule {
@@ -68,14 +75,38 @@ model MaintenanceRule {
 }
 
 model RefreshToken {
-  id        String   @id @default(cuid())
-  tokenHash String   @unique
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
   userId    String
+  sessionId String?
+  /// Set once exchanged. A later reuse means the token was copied.
+  usedAt    DateTime?
   expiresAt DateTime
-  createdAt DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session   Session?  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([sessionId])
+}
+
+/// One signed-in device. Revoking it ends its access immediately.
+model Session {
+  id            String         @id @default(cuid())
+  userId        String
+  /// Whether the second factor was passed in this session.
+  mfaVerifiedAt DateTime?
+  ip            String?
+  userAgent     String?
+  createdAt     DateTime       @default(now())
+  lastUsedAt    DateTime       @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model CryoSearchState {
@@ -408,6 +439,12 @@ model Payment {
   estimatedDeliveryAt DateTime?
   shippedAt           DateTime?
   deliveredAt         DateTime?
+  cancelledAt         DateTime?
+  cancelledBy         String? // "USER" | "ADMIN"
+  cancellationReason  String?
+  refundStatus        String? // "NOT_REQUIRED" | "PENDING" | "PROCESSED"
+  refundedAt          DateTime?
+  refundNote          String?
   amount              Int
   currency            String               @default("INR")
   provider            PaymentProvider      @default(RAZORPAY)
@@ -562,6 +599,12 @@ model ConsultancyBooking {
   userEmail        String?
   userPhone        String?
   notes            String?
+  cancelledAt        DateTime?
+  cancelledBy        String? // "USER" | "ADMIN"
+  cancellationReason String?
+  refundStatus       String? // "NOT_REQUIRED" | "PENDING" | "PROCESSED"
+  refundedAt         DateTime?
+  refundNote         String?
   date             DateTime
   startTime        String
   endTime          String
@@ -1430,4 +1473,74 @@ model UserToolQuotaOverride {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
+/// One thing someone did on the website, shown on the admin monitoring page.
+model ActivityEvent {
+  id        String   @id @default(cuid())
+  userId    String?
+  /// Random id kept in the visitor's browser, so signed-out visits can be grouped.
+  visitorId String?
+  type      String // "PAGE_VIEW" | "ACTION" | "AUTH"
+  action    String
+  method    String?
+  path      String
+  status    Int?
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([type, createdAt])
+}
+
+/// Admin overrides for the "how to use this page" poster shown on a service page.
+model ServicePoster {
+  key       String   @id
+  content   Json
+  updatedAt DateTime @updatedAt
+}
+
+/// Shared request counters, so limits survive restarts and extra instances.
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
+/// Something suspicious or sensitive that an administrator should know about.
+model SecurityEvent {
+  id             String    @id @default(cuid())
+  type           String
+  severity       String // "LOW" | "MEDIUM" | "HIGH"
+  message        String
+  userId         String?
+  email          String?
+  ip             String?
+  createdAt      DateTime  @default(now())
+  acknowledgedAt DateTime?
+  acknowledgedBy String?
+
+  @@index([createdAt])
+  @@index([acknowledgedAt, severity])
+}
+
+/// What an administrator changed, with the values before and after.
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  actorEmail String
+  action     String // "create" | "update" | "delete" | ...
+  targetType String
+  targetId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([targetType, targetId])
+  @@index([actorId])
+}

@@ -53,10 +53,18 @@ function VideoPlayer({
 
   const reportProgress = useCallback(
     async (progress: number) => {
-      if (progress <= lastReported.current) return;
+      // Every 5% and at the very end, not on every frame.
+      if (progress <= lastReported.current || (progress < 0.999 && progress - lastReported.current < 0.05)) return;
+      const previous = lastReported.current;
       lastReported.current = progress;
-      const result = await updateModuleProgress(courseId, module.id, progress);
-      if (result.completed) onComplete();
+      try {
+        const result = await updateModuleProgress(courseId, module.id, progress);
+        // The server may credit less than was reported; try again later if so.
+        lastReported.current = Math.min(progress, result.watchProgress);
+        if (result.completed) onComplete();
+      } catch {
+        lastReported.current = previous;
+      }
     },
     [courseId, module.id, onComplete]
   );

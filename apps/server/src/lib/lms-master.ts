@@ -1,3 +1,4 @@
+import { assertSafeUpload, IMAGE_UPLOAD_TYPES } from "./file-check.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -133,7 +134,7 @@ export function normalizeMasterTabs(raw: unknown): LmsMasterTab[] {
       description: typeof record.description === "string" ? record.description.trim() : "",
       highlights,
       ctaLabel: typeof record.ctaLabel === "string" ? record.ctaLabel.trim() : undefined,
-      ctaHref: typeof record.ctaHref === "string" ? record.ctaHref.trim() : undefined,
+      ctaHref: typeof record.ctaHref === "string" ? safeHref(record.ctaHref) : undefined,
     });
   }
 
@@ -243,6 +244,11 @@ export type UpdateLmsSettingsInput = {
   masterTabs?: LmsMasterTab[];
 };
 
+function safeHref(value: string) {
+  const href = value.trim();
+  return !href || /^(\/(?![/\\])|#|https?:\/\/|mailto:|tel:)/i.test(href) ? href : "/contact";
+}
+
 export function buildLmsSettingsUpdate(body: UpdateLmsSettingsInput) {
   return {
     ...(typeof body.repoPrice === "number" && {
@@ -288,13 +294,13 @@ export function buildLmsSettingsUpdate(body: UpdateLmsSettingsInput) {
       bannerCtaLabel: body.bannerCtaLabel.trim(),
     }),
     ...(typeof body.bannerCtaHref === "string" && {
-      bannerCtaHref: body.bannerCtaHref.trim(),
+      bannerCtaHref: safeHref(body.bannerCtaHref),
     }),
     ...(typeof body.bannerSecondaryLabel === "string" && {
       bannerSecondaryLabel: body.bannerSecondaryLabel.trim(),
     }),
     ...(typeof body.bannerSecondaryHref === "string" && {
-      bannerSecondaryHref: body.bannerSecondaryHref.trim(),
+      bannerSecondaryHref: safeHref(body.bannerSecondaryHref),
     }),
     ...(body.masterTabs !== undefined && {
       masterTabs: normalizeMasterTabs(body.masterTabs),
@@ -316,7 +322,6 @@ export const ALLOWED_BANNER_IMAGE_TYPES = new Set([
   "image/png",
   "image/webp",
   "image/gif",
-  "image/svg+xml",
 ]);
 
 function extForMime(fileName: string, mimeType: string) {
@@ -350,8 +355,9 @@ export async function storeLmsBannerImage(
     return uploadResult.secure_url;
   }
 
+  await assertSafeUpload(data, IMAGE_UPLOAD_TYPES);
   await mkdir(BANNER_UPLOAD_DIR, { recursive: true });
-  const safeFile = `${randomUUID()}${extForMime(fileName, mimeType)}`;
+  const safeFile = `${randomUUID()}${extForMime("", mimeType)}`;
   await writeFile(path.join(BANNER_UPLOAD_DIR, safeFile), data);
   return `${LOCAL_BANNER_PREFIX}${safeFile}`;
 }

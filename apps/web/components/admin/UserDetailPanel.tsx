@@ -8,6 +8,7 @@ import {
   updateAdminUserRole,
 } from "@/lib/api";
 import type { AdminUser } from "@/lib/api";
+import { resetUserMfa } from "@/lib/api-security";
 import { useAuth } from "@/context/AuthContext";
 import { useConfirm } from "@/context/ConfirmContext";
 
@@ -149,6 +150,26 @@ export default function UserDetailPanel({
   };
 
   const isSelf = user?.id === currentUser?.id;
+
+  const handleResetMfa = async () => {
+    if (!user) return;
+    const confirmed = await confirm({
+      title: "Reset two-factor sign-in",
+      message: `${user.email} will be signed out everywhere and must set up two-factor sign-in again. Only do this after confirming it is really them asking.`,
+      confirmLabel: "Reset",
+      variant: "danger",
+    });
+    if (!confirmed) return;
+    setPending(true);
+    setActionError(null);
+    try {
+      await resetUserMfa(user.id);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to reset two-factor sign-in");
+    } finally {
+      setPending(false);
+    }
+  };
 
   return (
     <aside className="fixed inset-y-0 right-0 z-30 flex w-1/4 min-w-70 flex-col border-l border-slate-200 bg-white shadow-2xl">
@@ -306,6 +327,16 @@ export default function UserDetailPanel({
                         Make admin
                       </button>
                     )}
+                    {user.role === "ADMIN" && !isSelf ? (
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() => void handleResetMfa()}
+                        className="rounded-lg border border-amber-200 px-3 py-2 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Reset two-factor
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       disabled={isSelf || pending}

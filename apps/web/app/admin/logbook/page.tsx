@@ -336,7 +336,7 @@ export default function AdminLogbookOverviewPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-200">
+      <div className="flex overflow-x-auto whitespace-nowrap border-b border-slate-200">
         <button
           type="button"
           onClick={() => setActiveTab("labs")}

@@ -226,7 +226,7 @@ export default function AdminDashboardPage() {
       })),
       ...(recent.consultancyBookings ?? []).map((booking) => ({
         id: booking.id,
-        amount: booking.amount * 100,
+        amount: booking.amount,
         status: booking.status,
         provider: booking.provider,
         createdAt: booking.createdAt,

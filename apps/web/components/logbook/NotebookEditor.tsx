@@ -19,6 +19,7 @@ import React, {
   type RefObject,
 } from "react";
 import type { NotebookBlock, NotebookImageBlock, NotebookTextBlock } from "@/lib/api";
+import { sanitizeHtml } from "@/lib/sanitize-html";
 
 // ─── utilities ───────────────────────────────────────────────────────────────
 
@@ -50,8 +51,9 @@ function TextBlock({
 
   // Sync initial content from prop (only on mount / block id change)
   useEffect(() => {
-    if (ref.current && ref.current.innerHTML !== block.content) {
-      ref.current.innerHTML = block.content;
+    if (ref.current) {
+      const safe = sanitizeHtml(block.content);
+      if (ref.current.innerHTML !== safe) ref.current.innerHTML = safe;
     }
     if (autoFocus && ref.current) ref.current.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps

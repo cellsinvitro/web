@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { readStudyMaterialFile } from "../lib/study-materials.js";
 import { isCloudinaryStorageKey } from "../lib/cloudinary.js";
 import { resolveKitModuleImageUrl, toPublicKit } from "../lib/kits.js";
+import { publicImageType } from "../lib/storage-path.js";
 
 export const kitsRoutes = new Hono();
 
@@ -49,7 +50,8 @@ kitsRoutes.get("/tree", async (c) => {
 kitsRoutes.get("/images/:storageKey", async (c) => {
   const storageKey = decodeURIComponent(c.req.param("storageKey"));
 
-  if (isCloudinaryStorageKey(storageKey)) {
+  const mimeType = publicImageType(storageKey);
+  if (isCloudinaryStorageKey(storageKey) || !mimeType) {
     throw new HTTPException(404, { message: "Kit image not found" });
   }
 
@@ -59,16 +61,6 @@ kitsRoutes.get("/images/:storageKey", async (c) => {
   } catch {
     throw new HTTPException(404, { message: "Kit image not found" });
   }
-
-  const extension = storageKey.split(".").pop()?.toLowerCase();
-  const mimeType =
-    extension === "png"
-      ? "image/png"
-      : extension === "webp"
-        ? "image/webp"
-        : extension === "gif"
-          ? "image/gif"
-          : "image/jpeg";
 
   return new Response(fileData, {
     status: 200,

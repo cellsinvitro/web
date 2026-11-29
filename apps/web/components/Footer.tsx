@@ -27,6 +27,8 @@ const footerLinks = [
     links: [
       { label: "Privacy Policy", href: "/privacy" },
       { label: "Terms & Conditions", href: "/terms" },
+      { label: "Refund Policy", href: "/refund-policy" },
+      { label: "Shipping Policy", href: "/shipping-policy" },
     ],
   },
 ];
@@ -102,10 +104,10 @@ export default function Footer() {
 
             <div className="mt-5 space-y-3 text-sm">
               <a
-                href="mailto:cellsinvitro@gmail.com"
+                href="mailto:info@cellsinvitro.com"
                 className="block text-slate-400 transition-colors hover:text-white"
               >
-                cellsinvitro@gmail.com
+                info@cellsinvitro.com
               </a>
 
               <a
@@ -127,12 +129,18 @@ export default function Footer() {
             © 2026 CellsInVitro. All rights reserved.
           </p>
 
-          <div className="flex items-center gap-6 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-500">
             <Link href="/privacy" className="transition-colors hover:text-white">
               Privacy Policy
             </Link>
             <Link href="/terms" className="transition-colors hover:text-white">
               Terms & Conditions
+            </Link>
+            <Link href="/refund-policy" className="transition-colors hover:text-white">
+              Refund Policy
+            </Link>
+            <Link href="/shipping-policy" className="transition-colors hover:text-white">
+              Shipping Policy
             </Link>
           </div>
 

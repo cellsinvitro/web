@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID?.trim();
 const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET?.trim();
@@ -15,6 +15,10 @@ function getAuthHeader() {
   return `Basic ${encoded}`;
 }
 
+/**
+ * `amount` is in the MAIN currency unit (rupees). Course, package, kit,
+ * consultancy and LMS prices are stored in paise, so divide those by 100.
+ */
 export async function createRazorpayOrder(input: {
   amount: number;
   currency: string;
@@ -60,7 +64,10 @@ export function verifyRazorpaySignature(
   const expected = createHmac("sha256", RAZORPAY_KEY_SECRET)
     .update(`${orderId}|${paymentId}`)
     .digest("hex");
-  return expected === signature;
+  if (typeof signature !== "string") return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signature);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 export function getRazorpayKeyId() {

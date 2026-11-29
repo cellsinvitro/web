@@ -28,7 +28,7 @@ export default function AdminCertificatesPage() {
       {loading ? (
         <AdminLoader label="Loading certificates…" />
       ) : (
-        <div className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <div className="mt-6 overflow-x-auto rounded-2xl border border-slate-200 bg-white">
           <table className="w-full text-sm">
             <thead className="border-b bg-slate-50 text-left text-xs uppercase text-slate-400">
               <tr>

@@ -19,7 +19,7 @@ export default function BeforeAfterShowcase() {
         </p>
 
         {/* Tab Switcher */}
-        <div className="mt-6 inline-flex rounded-xl bg-slate-100 p-1.5 border border-slate-200">
+        <div className="mt-6 inline-flex max-w-full flex-wrap justify-center gap-1 rounded-xl bg-slate-100 p-1.5 border border-slate-200">
           <button
             onClick={() => setActiveTab("grammar")}
             className={`rounded-lg px-4 py-2 text-xs font-bold transition-all ${

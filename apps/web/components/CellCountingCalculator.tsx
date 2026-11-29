@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import CalculationLoader from "@/components/tools/CalculationLoader";
 import { useToolAccess } from "@/lib/useToolAccess";
 import ToolUsageBar from "@/components/tools/ToolUsageBar";
 import LoginRequiredModal from "@/components/tools/LoginRequiredModal";
@@ -359,7 +360,9 @@ export default function CellCountingCalculator() {
         </div>
 
         <div className="mt-4">
-          {results ? (
+          {calculating ? (
+            <CalculationLoader />
+          ) : results ? (
             <div className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-xl border border-slate-200 bg-white p-4">

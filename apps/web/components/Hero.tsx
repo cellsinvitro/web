@@ -17,31 +17,55 @@ export default function Hero() {
     video.defaultMuted = true;
 
     const attemptPlay = () => {
-      video.play().catch((err) => {
-        console.warn("Hero video autoplay delayed or blocked:", err);
-      });
+      const playPromise = video.play();
+      if (playPromise !== undefined) {
+        playPromise.catch((err) => {
+          // AbortError is normal when the browser pauses video-only media for power saving
+          // or when the tab is backgrounded (https://goo.gl/LdLk22). NotAllowedError is normal before interaction.
+          if (err?.name !== "AbortError" && err?.name !== "NotAllowedError") {
+            console.debug("Hero video autoplay postponed:", err);
+          }
+        });
+      }
     };
 
-    attemptPlay();
+    // Attempt playback once ready
+    if (video.readyState >= 2) {
+      attemptPlay();
+    } else {
+      video.addEventListener("canplay", attemptPlay, { once: true });
+    }
 
-    // Listen for early user interaction to trigger playback if autoplay was blocked by browser
+    // Resume when tab becomes visible again
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible" && video.paused) {
+        attemptPlay();
+      }
+    };
+
+    // Listen for early user interaction to trigger playback if autoplay was restricted
     const handleUserInteraction = () => {
       if (video.paused) {
         attemptPlay();
       }
+      cleanupInteractionListeners();
+    };
+
+    const cleanupInteractionListeners = () => {
       window.removeEventListener("touchstart", handleUserInteraction);
       window.removeEventListener("pointerdown", handleUserInteraction);
       window.removeEventListener("scroll", handleUserInteraction);
     };
 
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("touchstart", handleUserInteraction, { passive: true });
     window.addEventListener("pointerdown", handleUserInteraction, { passive: true });
     window.addEventListener("scroll", handleUserInteraction, { passive: true });
 
     return () => {
-      window.removeEventListener("touchstart", handleUserInteraction);
-      window.removeEventListener("pointerdown", handleUserInteraction);
-      window.removeEventListener("scroll", handleUserInteraction);
+      video.removeEventListener("canplay", attemptPlay);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      cleanupInteractionListeners();
     };
   }, []);
 
@@ -61,10 +85,11 @@ export default function Hero() {
             loop
             playsInline
             preload="auto"
+            disablePictureInPicture
+            disableRemotePlayback
             onLoadedData={() => setIsVideoLoaded(true)}
             onPlaying={() => setIsVideoLoaded(true)}
             onError={() => {
-              console.warn("Hero video failed to load.");
               setHasError(true);
             }}
             className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-1000 ${

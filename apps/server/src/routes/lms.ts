@@ -9,6 +9,9 @@ import {
 } from "../lib/razorpay.js";
 import { notifyLmsPaymentCompleted } from "../lib/email.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
+import { effectiveRole } from "../lib/request-context.js";
+import { sectionsSharedWith } from "../lib/entitlements.js";
+import { completePayment, lmsSectionsFor } from "../lib/fulfillment.js";
 import {
   buildLmsSettingsUpdate,
   DEFAULT_LMS_MASTER_TABS,
@@ -39,6 +42,8 @@ lmsRoutes.get("/banner-image/:filename", async (c) => {
       headers: {
         "Content-Type": contentType,
         "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
       },
     });
   } catch {
@@ -51,10 +56,10 @@ lmsRoutes.put("/settings", requireAuth, async (c) => {
   const userId = c.get("user").sub;
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { role: true },
+    select: { id: true, role: true },
   });
 
-  if (user?.role !== "ADMIN") {
+  if (!user || effectiveRole(user) !== "ADMIN") {
     throw new HTTPException(403, { message: "Admin privileges required to update LMS settings" });
   }
 
@@ -96,11 +101,11 @@ lmsRoutes.get("/access", requireAuth, async (c) => {
   const userId = c.get("user").sub;
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { role: true },
+    select: { id: true, role: true },
   });
 
   // ADMIN gets full access to all sections automatically
-  if (user?.role === "ADMIN") {
+  if (user && effectiveRole(user) === "ADMIN") {
     return c.json({
       isAdmin: true,
       hasFullAccess: true,
@@ -129,13 +134,14 @@ lmsRoutes.get("/access", requireAuth, async (c) => {
     }
   }
 
-  const sectionsList = Array.from(sectionKeys);
+  const ownSections = Array.from(sectionKeys);
   const hasFullAccess =
-    sectionsList.includes("lms_full") ||
-    (sectionsList.includes("lms_repo") &&
-      sectionsList.includes("lms_stock") &&
-      sectionsList.includes("lms_budget") &&
-      sectionsList.includes("lms_logbook"));
+    ownSections.includes("lms_full") ||
+    (ownSections.includes("lms_repo") &&
+      ownSections.includes("lms_stock") &&
+      ownSections.includes("lms_budget") &&
+      ownSections.includes("lms_logbook"));
+  const sectionsList = Array.from(new Set([...ownSections, ...(await sectionsSharedWith(userId))]));
 
   return c.json({
     isAdmin: false,
@@ -157,8 +163,10 @@ export function calculateLmsPrice(
     fullAccessPrice: number;
   }
 ) {
-  const uniqueSections = Array.from(new Set(sections)).filter(
-    (s) => s !== "lms_access"
+  // Only real, priced sections may count towards a bundle discount.
+  const purchasable = new Set(["lms_repo", "lms_stock", "lms_budget", "lms_logbook", "lms_full"]);
+  const uniqueSections = Array.from(new Set(sections)).filter((s) =>
+    purchasable.has(s)
   );
 
   if (uniqueSections.includes("lms_full") || uniqueSections.length >= 4) {
@@ -245,8 +253,12 @@ lmsRoutes.post("/create-order", requireAuth, async (c) => {
   const customerEmail = body.customerEmail || user.email;
   const customerPhone = body.customerPhone || "";
 
-  // If Razorpay is not configured, create completed payment & grant access directly (Dev Mode / Free Trial)
+  // Free auto-completion is for local development only and must be opted into,
+  // so a missing payment key can never hand out paid access.
   if (!isRazorpayConfigured()) {
+    if (process.env.ALLOW_DEV_PAYMENTS !== "true" || process.env.NODE_ENV === "production") {
+      throw new HTTPException(503, { message: "Payment gateway not configured" });
+    }
     const payment = await prisma.payment.create({
       data: {
         userId,
@@ -363,31 +375,12 @@ lmsRoutes.post("/verify-payment", requireAuth, async (c) => {
   if (!payment) {
     throw new HTTPException(404, { message: "Matching payment record not found." });
   }
-
-  const updatedPayment = await prisma.payment.update({
-    where: { id: payment.id },
-    data: {
-      status: "COMPLETED",
-      completedAt: new Date(),
-      providerPaymentId: body.razorpay_payment_id,
-    },
-  });
-
-  const sectionsToGrant = updatedPayment.lmsSections.includes("lms_full")
-    ? ["lms_repo", "lms_stock", "lms_budget", "lms_logbook", "lms_full"]
-    : updatedPayment.lmsSections;
-
-  for (const sec of sectionsToGrant) {
-    await prisma.lmsAccess.upsert({
-      where: { userId_section: { userId, section: sec } },
-      create: { userId, section: sec, grantedBy: "PAYMENT", paymentId: updatedPayment.id },
-      update: { grantedBy: "PAYMENT", paymentId: updatedPayment.id },
-    });
+  if (payment.status === "REFUNDED") {
+    throw new HTTPException(409, { message: "This payment has been refunded." });
   }
 
-  notifyLmsPaymentCompleted({ paymentId: updatedPayment.id }).catch((err) =>
-    console.error("[lms] Failed to send payment email:", err)
-  );
+  await completePayment(payment.id, body.razorpay_payment_id);
+  const sectionsToGrant = lmsSectionsFor(payment.lmsSections);
 
   return c.json({
     success: true,

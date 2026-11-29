@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
-import { getExpiryDate, checkPrerequisitesMet } from "../lib/courses.js";
+import { checkPrerequisitesMet } from "../lib/courses.js";
 import {
   createRazorpayOrder,
   verifyRazorpaySignature,
@@ -10,12 +10,13 @@ import {
   isRazorpayConfigured,
 } from "../lib/razorpay.js";
 import { resolveKitImageUrl } from "../lib/kits.js";
-import { notifyKitOrderCreated, notifyCourseEnrollment, notifyResourceAccess } from "../lib/email.js";
-import { getAccessTokenFromRequest, setAuthCookies } from "../lib/cookies.js";
-import { verifyAccessToken } from "../lib/jwt.js";
-import { issueTokenPair } from "../lib/session.js";
+import { notifyKitOrderCreated, notifyResourceAccess } from "../lib/email.js";
+import { priceDocumentService } from "../lib/doc-services.js";
+import { canCustomerCancelKit, cancelKitOrder, normalizeReason } from "../lib/cancellation.js";
+import { rateLimit } from "../lib/rate-limit.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
 import { fulfillToolSubscription } from "../lib/tools.js";
+import { completePayment, createEnrollments, grantResourceAccess } from "../lib/fulfillment.js";
 
 export const paymentsRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -60,6 +61,12 @@ function serializeKitOrder(order: KitOrderPayload, apiBaseUrl: string) {
     estimatedDeliveryAt: order.estimatedDeliveryAt?.toISOString() || null,
     shippedAt: order.shippedAt?.toISOString() || null,
     deliveredAt: order.deliveredAt?.toISOString() || null,
+    canCancel: canCustomerCancelKit(order),
+    cancelledAt: order.cancelledAt?.toISOString() || null,
+    cancelledBy: order.cancelledBy,
+    cancellationReason: order.cancellationReason,
+    refundStatus: order.refundStatus,
+    refundedAt: order.refundedAt?.toISOString() || null,
     events: events.map((event) => ({
       id: event.id,
       status: event.status,
@@ -100,55 +107,38 @@ paymentsRoutes.get("/kits/:id", requireAuth, async (c) => {
   return c.json({ order: serializeKitOrder(order, `${url.protocol}//${url.host}`) });
 });
 
-import { getResourceLibrarySetting } from "../lib/study-materials.js";
+paymentsRoutes.post("/kits/:id/cancel", requireAuth, async (c) => {
+  const userId = c.get("user").sub;
+  const body = (await c.req.json().catch(() => ({}))) as { reason?: string };
 
-async function grantResourceAccess(
-  userId: string,
-  resourceScope: "FULL_LIBRARY" | "MODULE" | "FILE" | null | undefined,
-  studyMaterialId: string | null | undefined,
-  studyMaterialFileId: string | null | undefined,
-  paymentId: string
-) {
-  if (!resourceScope) return;
+  // Ownership first, so one customer can never cancel another's order.
+  const owned = await prisma.payment.findFirst({
+    where: { id: c.req.param("id"), userId, kitId: { not: null } },
+    select: { id: true },
+  });
+  if (!owned) throw new HTTPException(404, { message: "Order not found" });
 
-  const existing = await prisma.resourceAccess.findFirst({
-    where: {
-      userId,
-      scope: resourceScope,
-      materialId: studyMaterialId || null,
-      fileId: studyMaterialFileId || null,
-    },
+  await cancelKitOrder({
+    paymentId: owned.id,
+    by: "USER",
+    actorId: userId,
+    reason: normalizeReason(body.reason),
   });
 
-  if (existing) {
-    await prisma.resourceAccess.update({
-      where: { id: existing.id },
-      data: { paymentId },
-    });
-  } else {
-    await prisma.resourceAccess.create({
-      data: {
-        userId,
-        scope: resourceScope,
-        materialId: studyMaterialId || null,
-        fileId: studyMaterialFileId || null,
-        paymentId,
-      },
-    });
-  }
-}
+  const order = await prisma.payment.findUniqueOrThrow({
+    where: { id: owned.id },
+    include: kitOrderInclude,
+  });
+  const url = new URL(c.req.url);
+  return c.json({ order: serializeKitOrder(order, `${url.protocol}//${url.host}`) });
+});
 
-paymentsRoutes.post("/create-order", async (c) => {
-  let userId: string | null = null;
-  const token = getAccessTokenFromRequest(c);
-  if (token) {
-    try {
-      const authUser = await verifyAccessToken(token);
-      userId = authUser.sub;
-    } catch {
-      // invalid token
-    }
-  }
+import { getResourceLibrarySetting } from "../lib/study-materials.js";
+
+// Buying requires an account: guest checkout created accounts for unproven
+// addresses and revealed which emails were registered.
+paymentsRoutes.post("/create-order", requireAuth, async (c) => {
+  const userId = c.get("user").sub;
 
   const {
     courseId,
@@ -163,7 +153,8 @@ paymentsRoutes.post("/create-order", async (c) => {
     customerPhone,
     shippingAddress,
     docServiceTitle,
-    customAmount,
+    docQuantity,
+    docRate,
     toolPlanId,
   } = await c.req.json<{
     courseId?: string;
@@ -178,7 +169,8 @@ paymentsRoutes.post("/create-order", async (c) => {
     customerPhone?: string;
     shippingAddress?: string;
     docServiceTitle?: string;
-    customAmount?: number;
+    docQuantity?: number;
+    docRate?: number;
     toolPlanId?: string;
   }>();
 
@@ -194,35 +186,7 @@ paymentsRoutes.post("/create-order", async (c) => {
     throw new HTTPException(401, { message: "Please login to subscribe to Tools" });
   }
 
-  const normalizedEmail = customerEmail?.trim().toLowerCase();
-  let isNewGuestUser = false;
-  if (!userId) {
-    if (!normalizedEmail) {
-      throw new HTTPException(401, { message: "Authentication required or customer email must be provided" });
-    }
-    let user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) {
-      user = await prisma.user.create({
-        data: {
-          email: normalizedEmail,
-          name: customerName?.trim() || null,
-          role: "USER",
-        },
-      });
-      isNewGuestUser = true;
-    }
-    userId = user.id;
-  }
-
-  let tokenData: { accessToken?: string } = {};
-  if (isNewGuestUser) {
-    const userRecord = await prisma.user.findUnique({ where: { id: userId } });
-    if (userRecord) {
-      const pair = await issueTokenPair(userRecord);
-      setAuthCookies(c, pair.accessToken, pair.refreshToken);
-      tokenData.accessToken = pair.accessToken;
-    }
-  }
+  await rateLimit(`create-order:${userId}`, 30, 15 * 60 * 1000);
 
   let amount = 0;
   let currency = "INR";
@@ -246,9 +210,10 @@ paymentsRoutes.post("/create-order", async (c) => {
     currency = plan.currency || "INR";
     title = `Tools Unlimited - ${plan.name}`;
   } else if (docServiceTitle) {
-    amount = customAmount && customAmount > 0 ? customAmount : 100;
+    const priced = priceDocumentService(docServiceTitle, docQuantity, docRate);
+    amount = priced.amountRupees;
     currency = "INR";
-    title = docServiceTitle;
+    title = priced.title;
   } else if (courseId) {
     const course = await prisma.course.findFirst({
       where: { id: courseId, published: true },
@@ -413,7 +378,7 @@ paymentsRoutes.post("/create-order", async (c) => {
         console.error("[payments] Failed to notify kit order creation:", err)
       );
     }
-    return c.json({ free: true, paymentId: payment.id, ...tokenData });
+    return c.json({ free: true, paymentId: payment.id });
   }
 
   if (!isRazorpayConfigured()) {
@@ -445,8 +410,11 @@ paymentsRoutes.post("/create-order", async (c) => {
     },
   });
 
+  // Course, package and kit prices are stored in paise; tool plans, resources
+  // and document services are stored in rupees.
+  const storedInPaise = Boolean(courseId || packageId || kitId);
   const order = await createRazorpayOrder({
-    amount,
+    amount: storedInPaise ? amount / 100 : amount,
     currency,
     receipt: payment.id,
     notes: {
@@ -471,22 +439,11 @@ paymentsRoutes.post("/create-order", async (c) => {
     currency: order.currency,
     keyId: getRazorpayKeyId(),
     paymentId: payment.id,
-    ...tokenData,
   });
 });
 
-paymentsRoutes.post("/verify", async (c) => {
-  let userId: string | null = null;
-  const token = getAccessTokenFromRequest(c);
-  if (token) {
-    try {
-      const authUser = await verifyAccessToken(token);
-      userId = authUser.sub;
-    } catch {
-      // invalid token
-    }
-  }
-
+paymentsRoutes.post("/verify", requireAuth, async (c) => {
+  const userId = c.get("user").sub;
   const {
     razorpay_order_id,
     razorpay_payment_id,
@@ -499,20 +456,20 @@ paymentsRoutes.post("/verify", async (c) => {
     paymentId: string;
   }>();
 
-  const payment = await prisma.payment.findFirst({
-    where: userId ? { id: paymentId, userId } : { id: paymentId },
-  });
+  const payment = await prisma.payment.findFirst({ where: { id: paymentId, userId } });
 
   if (!payment) throw new HTTPException(404, { message: "Payment not found" });
+  if (payment.status === "REFUNDED" || payment.fulfillmentStatus === "CANCELLED") {
+    throw new HTTPException(409, { message: "This order has been cancelled or refunded." });
+  }
   if (payment.status === "COMPLETED") {
     return c.json({ success: true, alreadyCompleted: true });
   }
 
-  if (payment.providerOrderId && payment.providerOrderId !== razorpay_order_id) {
+  // The signature only proves that *some* order was paid, so it must be the
+  // order created for this exact payment record.
+  if (!payment.providerOrderId || payment.providerOrderId !== razorpay_order_id) {
     throw new HTTPException(400, { message: "Order ID mismatch" });
-  }
-  if (userId && payment.userId !== userId) {
-    throw new HTTPException(403, { message: "Payment does not belong to this user" });
   }
 
   const valid = verifyRazorpaySignature(
@@ -522,162 +479,18 @@ paymentsRoutes.post("/verify", async (c) => {
   );
 
   if (!valid) {
-    await prisma.payment.update({
-      where: { id: payment.id },
-      data: { status: "FAILED" },
-    });
+    if (payment.status === "PENDING") {
+      await prisma.payment.update({
+        where: { id: payment.id },
+        data: { status: "FAILED" },
+      });
+    }
     throw new HTTPException(400, { message: "Payment verification failed" });
   }
 
-  await prisma.$transaction(async (transaction) => {
-    const currentPayment = await transaction.payment.findUnique({
-      where: { id: payment.id },
-    });
-    if (!currentPayment || currentPayment.status === "COMPLETED") return;
-
-    if (currentPayment.kitId) {
-      const stockUpdate = await transaction.researchKit.updateMany({
-        where: { id: currentPayment.kitId, stock: { gte: currentPayment.quantity } },
-        data: { stock: { decrement: currentPayment.quantity } },
-      });
-      if (stockUpdate.count !== 1) {
-        throw new HTTPException(409, { message: "Kit is out of stock" });
-      }
-    }
-
-    await transaction.payment.update({
-      where: { id: payment.id },
-      data: {
-        status: "COMPLETED",
-        providerPaymentId: razorpay_payment_id,
-        completedAt: new Date(),
-      },
-    });
-
-    if (currentPayment.kitId) {
-      await transaction.kitOrderEvent.create({
-        data: {
-          paymentId: currentPayment.id,
-          status: currentPayment.fulfillmentStatus || "PROCESSING",
-        },
-      });
-    }
-  });
-
-  if (payment.toolPlanId) {
-    await fulfillToolSubscription(payment.userId, payment.toolPlanId, payment.id);
-  } else if (payment.resourceScope) {
-    await grantResourceAccess(payment.userId, payment.resourceScope, payment.studyMaterialId, payment.studyMaterialFileId, payment.id);
-    notifyResourceAccess({
-      userId: payment.userId,
-      accessId: payment.id,
-      resourceTitle: payment.itemTitle || "Study Material",
-      scope: payment.resourceScope,
-      amount: payment.amount,
-      currency: payment.currency,
-    }).catch((err) => console.error("[payments] Failed to send resource access email:", err));
-  } else if (!payment.kitId) {
-    await createEnrollments(payment.userId, payment.courseId, payment.packageId, payment.id);
-  } else {
-    notifyKitOrderCreated(payment.id).catch((err) =>
-      console.error("[payments] Failed to notify kit order creation:", err)
-    );
+  const result = await completePayment(payment.id, razorpay_payment_id);
+  if (result === "out_of_stock") {
+    throw new HTTPException(409, { message: "Kit is out of stock. Your payment will be refunded." });
   }
-
-  return c.json({ success: true });
+  return c.json({ success: true, ...(result === "already" ? { alreadyCompleted: true } : {}) });
 });
-
-async function createEnrollments(
-  userId: string,
-  courseId: string | null | undefined,
-  packageId: string | null | undefined,
-  paymentId: string
-) {
-  if (courseId) {
-    const course = await prisma.course.findUnique({ where: { id: courseId } });
-    if (!course) return;
-
-    const enrollment = await prisma.enrollment.upsert({
-      where: { userId_courseId: { userId, courseId } },
-      create: {
-        userId,
-        courseId,
-        status: "ACTIVE",
-        expiresAt: getExpiryDate(course.accessDurationDays),
-        paymentId,
-      },
-      update: {
-        status: "ACTIVE",
-        expiresAt: getExpiryDate(course.accessDurationDays),
-        paymentId,
-        purchasedAt: new Date(),
-      },
-    });
-
-    // Look up the payment amount for the email
-    const payment = await prisma.payment.findUnique({
-      where: { id: paymentId },
-      select: { amount: true, currency: true },
-    });
-
-    notifyCourseEnrollment({
-      userId,
-      enrollmentId: enrollment.id,
-      courseTitle: course.title,
-      expiresAt: enrollment.expiresAt,
-      amount: payment?.amount ?? 0,
-      currency: payment?.currency ?? course.currency,
-    }).catch((err) => console.error("[payments] Failed to send enrollment email:", err));
-
-    return;
-  }
-
-  if (packageId) {
-    const pkg = await prisma.coursePackage.findUnique({
-      where: { id: packageId },
-      include: { items: true },
-    });
-    if (!pkg) return;
-
-    // Look up the payment amount once for all package courses
-    const payment = await prisma.payment.findUnique({
-      where: { id: paymentId },
-      select: { amount: true, currency: true },
-    });
-
-    for (const item of pkg.items) {
-      const course = await prisma.course.findUnique({ where: { id: item.courseId } });
-      if (!course) continue;
-
-      const enrollment = await prisma.enrollment.upsert({
-        where: { userId_courseId: { userId, courseId: item.courseId } },
-        create: {
-          userId,
-          courseId: item.courseId,
-          packageId,
-          status: "ACTIVE",
-          expiresAt: getExpiryDate(pkg.accessDurationDays),
-          paymentId,
-        },
-        update: {
-          status: "ACTIVE",
-          expiresAt: getExpiryDate(pkg.accessDurationDays),
-          packageId,
-          paymentId,
-          purchasedAt: new Date(),
-        },
-      });
-
-      notifyCourseEnrollment({
-        userId,
-        enrollmentId: enrollment.id,
-        courseTitle: course.title,
-        expiresAt: enrollment.expiresAt,
-        // Spread package cost across courses; use 0 for each individual one since total is on the package
-        amount: payment?.amount ?? 0,
-        currency: payment?.currency ?? pkg.currency,
-        packageTitle: pkg.title,
-      }).catch((err) => console.error("[payments] Failed to send package enrollment email:", err));
-    }
-  }
-}

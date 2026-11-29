@@ -76,6 +76,14 @@ function LogbookIcon({ className }: IconProps) {
   );
 }
 
+function MonitoringIcon({ className }: IconProps) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} className={className} aria-hidden><path strokeLinecap="round" strokeLinejoin="round" d="M3 12h4l2.25-6.75L14.25 18.75 16.5 12H21" /></svg>;
+}
+
+function PosterIcon({ className }: IconProps) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} className={className} aria-hidden><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 3.75h15v12h-15zM8.25 20.25 12 15.75l3.75 4.5M8.25 7.5h7.5M8.25 11.25h4.5" /></svg>;
+}
+
 function LogoutIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} className={className} aria-hidden>
@@ -92,8 +100,10 @@ function ToolsIcon({ className }: IconProps) {
   );
 }
 
-const navItems = [
+export const navItems = [
   { label: "Overview", href: "/admin", icon: OverviewIcon },
+  { label: "Monitoring", href: "/admin/monitoring", icon: MonitoringIcon },
+  { label: "Page Posters", href: "/admin/posters", icon: PosterIcon },
   { label: "LMS & Banner", href: "/admin/lms", icon: LogbookIcon },
   { label: "Users", href: "/admin/users", icon: UsersIcon },
   { label: "Logbook", href: "/admin/logbook", icon: LogbookIcon },
@@ -163,7 +173,7 @@ export default function AdminSidebar() {
         </Link>
       </div>
 
-      <nav className="flex-1 space-y-1 p-3">
+      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto overflow-x-hidden p-3">
         {navItems.map((item) => {
           const active =
             item.href === "/admin"

@@ -1,0 +1,100 @@
+name: Security checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Mondays, so new advisories are noticed even without changes.
+    - cron: "30 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: civ_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s
+          --health-timeout 5s --health-retries 5
+    # Throwaway values for the local test server only.
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/civ_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/civ_test
+      TEST_BASE_URL: http://127.0.0.1:3100
+      PORT: "3100"
+      JWT_ACCESS_SECRET: local-test-access-secret-0123456789abcdef
+      JWT_REFRESH_SECRET: local-test-refresh-secret-0123456789abcdef
+      MFA_ENCRYPTION_KEY: local-mfa-encryption-key
+      CERTIFICATE_SECRET: local-test-certificate-secret
+      RAZORPAY_KEY_ID: rzp_test_localonly
+      RAZORPAY_KEY_SECRET: local-razorpay-secret
+      RAZORPAY_WEBHOOK_SECRET: local-webhook-secret
+      PROXY_SHARED_SECRET: local-proxy-secret
+      CLAMAV_HOST: 127.0.0.1
+      CLAMAV_PORT: "33100"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the API
+        run: npm run build --workspace=server
+      - name: Type-check and build the website
+        run: |
+          npm run check-types --workspace=web
+          npm run build --workspace=web
+      - name: Create the test database
+        run: npx prisma db push
+        working-directory: apps/server
+      - name: Run the security tests
+        working-directory: apps/server
+        run: |
+          node dist/index.js > server.log 2>&1 &
+          curl -sf --retry 30 --retry-delay 2 --retry-connrefused http://127.0.0.1:3100/health/db
+          python3 tests/security_test.py || { tail -n 100 server.log; exit 1; }
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Known vulnerabilities in packages used in production
+        run: npm audit --omit=dev --audit-level=high
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Search the history for committed secrets
+        run: >-
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2
+          detect --source=/repo --config=/repo/.gitleaks.toml --redact --no-banner
+
+  codeql:
+    # Free for public repositories; private ones need GitHub Advanced Security.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+      - uses: github/codeql-action/analyze@v3

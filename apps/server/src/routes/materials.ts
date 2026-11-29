@@ -14,25 +14,20 @@ import {
   toPublicStudyMaterial,
   toPublicStudyMaterialFile,
 } from "../lib/study-materials.js";
-import { getAccessTokenFromRequest } from "../lib/cookies.js";
-import { verifyAccessToken } from "../lib/jwt.js";
+import { authenticate, effectiveRole } from "../lib/request-context.js";
+import { buildLockedPreview } from "../lib/preview.js";
 
 export const materialsRoutes = new Hono();
 
 async function getRequestUser(c: any) {
-  const token = getAccessTokenFromRequest(c);
-  if (!token) return null;
-  try {
-    const user = await verifyAccessToken(token);
-    return user;
-  } catch {
-    return null;
-  }
+  const auth = await authenticate(c);
+  if (!auth) return null;
+  return { sub: auth.userId, role: effectiveRole({ id: auth.userId, role: auth.role }) };
 }
 
 materialsRoutes.get("/", async (c) => {
   const user = await getRequestUser(c);
-  const userAccess = await getUserAccessInfo(user?.sub, (user as any)?.role);
+  const userAccess = await getUserAccessInfo(user?.sub, user?.role);
   const librarySetting = await getResourceLibrarySetting();
 
   const materials = await prisma.studyMaterial.findMany({
@@ -71,7 +66,7 @@ async function loadStudyMaterialFileBuffer(
   }
 
   const user = await getRequestUser(c);
-  const userAccess = await getUserAccessInfo(user?.sub, (user as any)?.role);
+  const userAccess = await getUserAccessInfo(user?.sub, user?.role);
   const librarySetting = await getResourceLibrarySetting();
 
   const filePublic = toPublicStudyMaterialFile(
@@ -87,18 +82,18 @@ async function loadStudyMaterialFileBuffer(
     });
   }
 
-  let fileData: Buffer;
-  try {
-    if (isCloudinaryStorageKey(file.storageKey)) {
-      fileData = await fetchCloudinaryImage(getCloudinaryPublicId(file.storageKey));
-    } else {
-      fileData = await readStudyMaterialFile(file.storageKey);
+  const read = async () => {
+    try {
+      if (isCloudinaryStorageKey(file.storageKey)) {
+        return await fetchCloudinaryImage(getCloudinaryPublicId(file.storageKey));
+      }
+      return await readStudyMaterialFile(file.storageKey);
+    } catch {
+      throw new HTTPException(404, { message: "Resource file not found" });
     }
-  } catch {
-    throw new HTTPException(404, { message: "Resource file not found" });
-  }
+  };
 
-  return { file, fileData, user, hasAccess: filePublic.hasAccess };
+  return { file, read, user, hasAccess: filePublic.hasAccess };
 }
 
 function contentDispositionAttachment(fileName: string) {
@@ -107,31 +102,40 @@ function contentDispositionAttachment(fileName: string) {
 }
 
 materialsRoutes.get("/:materialId/files/:fileId/view", async (c) => {
-  const { file, fileData } = await loadStudyMaterialFileBuffer(
+  const { file, read, hasAccess } = await loadStudyMaterialFileBuffer(
     c,
     c.req.param("materialId"),
     c.req.param("fileId"),
     false
   );
 
-  return new Response(fileData, {
+  const content = hasAccess
+    ? { body: await read(), contentType: file.mimeType }
+    : await buildLockedPreview(file, read);
+  if (!content) {
+    throw new HTTPException(403, { message: "Purchase this resource to view it" });
+  }
+
+  return new Response(content.body, {
     status: 200,
     headers: {
-      "Content-Type": file.mimeType,
+      "Content-Type": content.contentType,
       "Content-Disposition": "inline",
       "X-Content-Type-Options": "nosniff",
+      "X-Preview-Only": hasAccess ? "false" : "true",
       "Cache-Control": "private, no-store",
     },
   });
 });
 
 materialsRoutes.get("/:materialId/files/:fileId/download", async (c) => {
-  const { file, fileData, user } = await loadStudyMaterialFileBuffer(
+  const { file, read, user } = await loadStudyMaterialFileBuffer(
     c,
     c.req.param("materialId"),
     c.req.param("fileId"),
     true
   );
+  const fileData = await read();
 
   if (user) {
     try {
@@ -159,7 +163,7 @@ materialsRoutes.get("/:materialId/files/:fileId/download", async (c) => {
 
 materialsRoutes.get("/:id", async (c) => {
   const user = await getRequestUser(c);
-  const userAccess = await getUserAccessInfo(user?.sub, (user as any)?.role);
+  const userAccess = await getUserAccessInfo(user?.sub, user?.role);
   const librarySetting = await getResourceLibrarySetting();
 
   const material = await prisma.studyMaterial.findUnique({

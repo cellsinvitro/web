@@ -3,12 +3,13 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { getCookie, setCookie } from "hono/cookie";
 import { prisma } from "../lib/prisma.js";
-import { setAuthCookies } from "../lib/cookies.js";
+import { HANDOFF_COOKIE, setAuthCookies, tokenBody } from "../lib/cookies.js";
 import { issueTokenPair } from "../lib/session.js";
 import { notifyNewUserRegistered } from "../lib/email.js";
 
 const STATE_COOKIE = "oauth_state";
 const REDIRECT_COOKIE = "oauth_redirect";
+const APP_FLOW_COOKIE = "oauth_app";
 const STATE_MAX_AGE = 60 * 10;
 
 type GoogleTokenResponse = {
@@ -88,6 +89,13 @@ googleAuthRoutes.get("/", (c) => {
   }
   const state = randomBytes(32).toString("base64url");
   const redirectPath = safeRedirectPath(c.req.query("redirect"));
+  // The website always names a return page. The mobile app's in-app browser does
+  // not, and needs to receive a token once after signing in.
+  if (c.req.query("redirect") === undefined) {
+    setCookie(c, APP_FLOW_COOKIE, "1", { ...cookieBase(), maxAge: STATE_MAX_AGE });
+  } else {
+    setCookie(c, APP_FLOW_COOKIE, "", { ...cookieBase(), maxAge: 0 });
+  }
 
   setCookie(c, STATE_COOKIE, state, {
     ...cookieBase(),
@@ -218,8 +226,12 @@ googleAuthRoutes.get("/callback", async (c) => {
       }
     }
 
-    const tokens = await issueTokenPair(user);
+    const tokens = await issueTokenPair(user, c);
     setAuthCookies(c, tokens.accessToken, tokens.refreshToken);
+    if (getCookie(c, APP_FLOW_COOKIE)) {
+      setCookie(c, APP_FLOW_COOKIE, "", { ...cookieBase(), maxAge: 0 });
+      setCookie(c, HANDOFF_COOKIE, "1", { ...cookieBase(), maxAge: 120 });
+    }
     return c.redirect(`${frontendOrigin()}${redirectPath}`);
   } catch {
     return c.redirect(redirectToLogin("google"));
@@ -235,6 +247,30 @@ type GoogleNativeAuthBody = {
     avatarUrl?: string;
   };
 };
+
+/**
+ * Accept the configured web client, any extra IDs listed in
+ * GOOGLE_ALLOWED_CLIENT_IDS (comma separated), and other OAuth clients from the
+ * same Google Cloud project (shared numeric prefix), which the mobile app uses.
+ */
+function isTrustedGoogleToken(audience: string | undefined, issuer: string | undefined) {
+  if (!audience) return false;
+  if (issuer !== "accounts.google.com" && issuer !== "https://accounts.google.com") return false;
+
+  const primary = process.env.GOOGLE_CLIENT_ID?.trim() || "";
+  const extra = (process.env.GOOGLE_ALLOWED_CLIENT_IDS || "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (audience === primary || extra.includes(audience)) return true;
+
+  const projectNumber = /^(\d+)-/.exec(primary)?.[1];
+  return Boolean(
+    projectNumber &&
+      audience.startsWith(`${projectNumber}-`) &&
+      audience.endsWith(".apps.googleusercontent.com")
+  );
+}
 
 async function handleGoogleNativeAuth(c: any) {
   const body = (await c.req.json().catch(() => ({}))) as GoogleNativeAuthBody;
@@ -254,12 +290,20 @@ async function handleGoogleNativeAuth(c: any) {
   }
 
   const tokenInfo = (await tokenInfoRes.json()) as {
+    aud?: string;
+    iss?: string;
     sub?: string;
     email?: string;
     email_verified?: string | boolean;
     name?: string;
     picture?: string;
   };
+
+  // A valid Google token is not enough: it must have been issued to OUR app.
+  // Otherwise any other site's "Sign in with Google" token would log in here.
+  if (!isTrustedGoogleToken(tokenInfo.aud, tokenInfo.iss)) {
+    throw new HTTPException(401, { message: "Google token was not issued for this application" });
+  }
 
   if (!tokenInfo.sub || !tokenInfo.email) {
     throw new HTTPException(400, { message: "Invalid Google token payload" });
@@ -321,13 +365,12 @@ async function handleGoogleNativeAuth(c: any) {
     }
   }
 
-  const tokens = await issueTokenPair(user);
+  const tokens = await issueTokenPair(user, c);
   setAuthCookies(c, tokens.accessToken, tokens.refreshToken);
   return c.json({
     user: tokens.user,
-    accessToken: tokens.accessToken,
-    refreshToken: tokens.refreshToken,
     expiresIn: tokens.expiresIn,
+    ...tokenBody(c, tokens, true),
   });
 }
 

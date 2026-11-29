@@ -3,6 +3,7 @@ import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import MolarityCalculator from "@/components/MolarityCalculator";
+import ServicePoster from "@/components/posters/ServicePoster";
 
 export const metadata: Metadata = {
   title: "Molarity Calculator | CellsInVitro",
@@ -35,6 +36,8 @@ export default function MolarityPage() {
             </svg>
             All tools
           </Link>
+
+          <ServicePoster posterKey="tool-molarity" className="mt-6" />
 
           <div className="mt-7 grid gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:items-start lg:gap-16">
             <aside className="space-y-6">

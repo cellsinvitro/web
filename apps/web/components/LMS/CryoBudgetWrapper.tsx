@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { escapeHtml as esc } from "@/lib/sanitize-html";
 import PageLoadingScreen from "@/components/PageLoadingScreen";
 import * as XLSX from "xlsx";
 import {
@@ -464,7 +465,7 @@ function downloadPdf(budget: Budget, heads: BudgetHead[], submissions: BudgetSub
   const headRows = heads.map((h) => {
     const subs = submissions.filter((s) => s.headId === h.id);
     const spent = subs.reduce((a, s) => a + s.netEffect, 0);
-    return `<tr><td>${h.name}</td><td style="text-align:right">${subs.length}</td><td style="text-align:right">${fmt(spent, currency)}</td></tr>`;
+    return `<tr><td>${esc(h.name)}</td><td style="text-align:right">${subs.length}</td><td style="text-align:right">${fmt(spent, currency)}</td></tr>`;
   }).join("");
 
   const unheadedSubs = submissions.filter((s) => !s.headId);
@@ -482,11 +483,11 @@ function downloadPdf(budget: Budget, heads: BudgetHead[], submissions: BudgetSub
     for (const v of sub.values) valMap[v.label] = v.value;
     return `<tr>
       <td>${fmtDate(sub.submittedAt)}</td>
-      <td>${headName}</td>
+      <td>${esc(headName)}</td>
       <td style="text-align:right">${fmt(sub.netEffect, currency)}</td>
-      <td>${sub.note ?? ""}</td>
-      <td>${sub.user.name ?? sub.user.email}</td>
-      ${labels.map((l) => `<td>${valMap[l] ?? ""}</td>`).join("")}
+      <td>${esc(sub.note ?? "")}</td>
+      <td>${esc(sub.user.name ?? sub.user.email)}</td>
+      ${labels.map((l) => `<td>${esc(valMap[l] ?? "")}</td>`).join("")}
     </tr>`;
   }).join("");
 
@@ -494,7 +495,7 @@ function downloadPdf(budget: Budget, heads: BudgetHead[], submissions: BudgetSub
 <html>
 <head>
   <meta charset="utf-8">
-  <title>${budget.name} — Budget Report</title>
+  <title>${esc(budget.name)} — Budget Report</title>
   <style>
     body{font-family:sans-serif;font-size:12px;color:#0f172a;padding:32px}
     h1{font-size:20px;margin-bottom:4px}
@@ -511,8 +512,8 @@ function downloadPdf(budget: Budget, heads: BudgetHead[], submissions: BudgetSub
   </style>
 </head>
 <body>
-  <h1>${budget.name}</h1>
-  ${budget.description ? `<p>${budget.description}</p>` : ""}
+  <h1>${esc(budget.name)}</h1>
+  ${budget.description ? `<p>${esc(budget.description)}</p>` : ""}
   <p>${fmtShortDate(budget.startDate)} → ${fmtShortDate(budget.endDate)}</p>
   <div style="margin-top:16px;display:flex;gap:32px;flex-wrap:wrap">
     <div class="stat"><div class="stat-label">Allocated</div><div class="stat-value">${fmt(budget.allocatedAmount, currency)}</div></div>
@@ -528,7 +529,7 @@ function downloadPdf(budget: Budget, heads: BudgetHead[], submissions: BudgetSub
   <h2>All Entries</h2>
   <table>
     <thead>
-      <tr><th>Date</th><th>Section</th><th>Net Effect</th><th>Note</th><th>By</th>${labels.map((l) => `<th>${l}</th>`).join("")}</tr>
+      <tr><th>Date</th><th>Section</th><th>Net Effect</th><th>Note</th><th>By</th>${labels.map((l) => `<th>${esc(l)}</th>`).join("")}</tr>
     </thead>
     <tbody>${entryRows}</tbody>
   </table>

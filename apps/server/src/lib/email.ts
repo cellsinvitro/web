@@ -1,11 +1,14 @@
 import { prisma } from "./prisma.js";
 import { generateKitOrderInvoicePdf, type KitOrderInvoiceData } from "./pdf.js";
+import { escapeFields, escapeHtml } from "./escape.js";
+import { maskEmail } from "./redact.js";
 
 const BREVO_API_KEY = process.env.BREVO_API_KEY?.trim();
 const EMAIL_FROM =
   process.env.EMAIL_FROM?.trim() || "CellsInVitro <cellsinvitro.w@gmail.com>";
 const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || "http://localhost:3001";
 const ADMIN_NOTIFICATION_EMAIL = process.env.ADMIN_NOTIFICATION_EMAIL?.trim();
+export const CONTACT_EMAIL = "info@cellsinvitro.com";
 
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
@@ -33,7 +36,7 @@ async function sendEmail(
   attachments?: EmailAttachment[]
 ) {
   if (!BREVO_API_KEY) {
-    console.warn("[email] BREVO_API_KEY is not configured in .env, skipping email to", to);
+    console.warn("[email] BREVO_API_KEY is not configured in .env, skipping email to", maskEmail(to));
     return false;
   }
 
@@ -42,6 +45,7 @@ async function sendEmail(
   try {
     const bodyPayload: Record<string, unknown> = {
       sender,
+      replyTo: { email: CONTACT_EMAIL },
       to: [{ email: to }],
       subject,
       htmlContent: html,
@@ -68,7 +72,7 @@ async function sendEmail(
     }
 
     const responseData = await response.json().catch(() => null);
-    console.log("[email] Brevo delivered successfully to:", to, "| response:", JSON.stringify(responseData));
+    console.log("[email] Brevo delivered successfully to:", maskEmail(to), "| response:", JSON.stringify(responseData));
     return true;
   } catch (err) {
     console.error("[email] Brevo request error:", err);
@@ -83,13 +87,14 @@ export async function sendCertificateEmail(input: {
   certificateNumber: string;
   verificationUrl: string;
 }) {
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: sans-serif; max-width: 560px; margin: 0 auto;">
-      <h2 style="color: #0f172a;">Congratulations, ${input.userName}!</h2>
-      <p>You have successfully completed <strong>${input.courseTitle}</strong> on CellsInVitro.</p>
-      <p>Your certificate number: <strong>${input.certificateNumber}</strong></p>
+      <h2 style="color: #0f172a;">Congratulations, ${safe.userName}!</h2>
+      <p>You have successfully completed <strong>${safe.courseTitle}</strong> on CellsInVitro.</p>
+      <p>Your certificate number: <strong>${safe.certificateNumber}</strong></p>
       <p>
-        <a href="${input.verificationUrl}" style="display:inline-block;padding:12px 24px;background:#0f172a;color:#fff;text-decoration:none;border-radius:8px;">
+        <a href="${safe.verificationUrl}" style="display:inline-block;padding:12px 24px;background:#0f172a;color:#fff;text-decoration:none;border-radius:8px;">
           View &amp; verify certificate
         </a>
       </p>
@@ -112,11 +117,12 @@ export async function sendExpiryReminderEmail(input: {
   daysRemaining: number;
 }) {
   const dashboardUrl = `${FRONTEND_ORIGIN}/dashboard/courses`;
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: sans-serif; max-width: 560px; margin: 0 auto;">
       <h2 style="color: #0f172a;">Course access expiring soon</h2>
-      <p>Hi ${input.userName},</p>
-      <p>Your access to <strong>${input.courseTitle}</strong> expires in <strong>${input.daysRemaining} day(s)</strong> (${input.expiresAt}).</p>
+      <p>Hi ${safe.userName},</p>
+      <p>Your access to <strong>${safe.courseTitle}</strong> expires in <strong>${safe.daysRemaining} day(s)</strong> (${safe.expiresAt}).</p>
       <p>Continue your learning before access ends.</p>
       <p>
         <a href="${dashboardUrl}" style="display:inline-block;padding:12px 24px;background:#0f172a;color:#fff;text-decoration:none;border-radius:8px;">
@@ -138,7 +144,13 @@ export async function sendOtpEmail(input: {
   code: string;
   purpose?: string;
 }) {
-  const purposeTitle = input.purpose === "REGISTRATION" ? "Account Registration" : "Sign In";
+  const purposeTitle =
+    input.purpose === "REGISTRATION"
+      ? "Account Registration"
+      : input.purpose === "PASSWORD_RESET"
+        ? "Password Reset"
+        : "Sign In";
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px 24px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
       <div style="margin-bottom: 24px; text-align: center;">
@@ -148,7 +160,7 @@ export async function sendOtpEmail(input: {
       <div style="background-color: #f8fafc; border: 1px solid #f1f5f9; border-radius: 12px; padding: 24px; text-align: center; margin-bottom: 24px;">
         <p style="color: #475569; font-size: 14px; margin: 0 0 16px 0;">Use the following One-Time Password (OTP) code:</p>
         <div style="font-family: monospace, Courier, sans-serif; font-size: 36px; font-weight: 700; letter-spacing: 8px; color: #0f172a; background: #ffffff; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 12px 24px; display: inline-block;">
-          ${input.code}
+          ${safe.code}
         </div>
         <p style="color: #94a3b8; font-size: 13px; margin: 16px 0 0 0;">This code is valid for <strong>10 minutes</strong>. Do not share it with anyone.</p>
       </div>
@@ -156,7 +168,7 @@ export async function sendOtpEmail(input: {
     </div>
   `;
 
-  if (!BREVO_API_KEY) {
+  if (!BREVO_API_KEY && process.env.NODE_ENV !== "production") {
     console.log(`[email dev fallback] BREVO_API_KEY is not set. OTP code for ${input.to} is: ${input.code}`);
   }
 
@@ -181,6 +193,7 @@ export async function sendKitOrderConfirmationEmail(input: {
   const formattedAmount = `${input.currency} ${input.amount.toFixed(2)}`;
   const orderDetailsUrl = `${FRONTEND_ORIGIN}/dashboard/kits`;
 
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <div style="background-color: #0f172a; padding: 32px 24px; text-align: center; color: #ffffff;">
@@ -189,7 +202,7 @@ export async function sendKitOrderConfirmationEmail(input: {
       </div>
 
       <div style="padding: 32px 24px;">
-        <h2 style="color: #0f172a; font-size: 20px; margin-top: 0;">Thank you for your order, ${input.customerName}!</h2>
+        <h2 style="color: #0f172a; font-size: 20px; margin-top: 0;">Thank you for your order, ${safe.customerName}!</h2>
         <p style="color: #475569; font-size: 15px; line-height: 1.6;">
           We have received your kit order and are processing it for shipment. A PDF copy of your tax invoice is attached to this email.
         </p>
@@ -198,15 +211,15 @@ export async function sendKitOrderConfirmationEmail(input: {
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #334155;">
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Order Reference:</td>
-              <td style="padding: 6px 0; font-weight: 700; color: #0f172a; text-align: right;">${input.orderId}</td>
+              <td style="padding: 6px 0; font-weight: 700; color: #0f172a; text-align: right;">${safe.orderId}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Research Kit:</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${input.itemTitle}</td>
+              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${safe.itemTitle}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Quantity:</td>
-              <td style="padding: 6px 0; text-align: right;">${input.quantity}</td>
+              <td style="padding: 6px 0; text-align: right;">${safe.quantity}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Total Paid:</td>
@@ -217,7 +230,7 @@ export async function sendKitOrderConfirmationEmail(input: {
 
         <div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
           <h4 style="margin: 0 0 8px 0; color: #0f172a; font-size: 14px;">Shipping Destination</h4>
-          <p style="margin: 0; color: #475569; font-size: 13px; line-height: 1.5; whitespace: pre-line;">${input.shippingAddress}</p>
+          <p style="margin: 0; color: #475569; font-size: 13px; line-height: 1.5; whitespace: pre-line;">${safe.shippingAddress}</p>
         </div>
 
         <div style="text-align: center; margin: 32px 0 16px 0;">
@@ -261,6 +274,7 @@ export async function sendKitOrderAdminNotificationEmail(input: {
   const formattedAmount = `${input.currency} ${input.amount.toFixed(2)}`;
   const adminDashboardUrl = `${FRONTEND_ORIGIN}/admin/orders`;
 
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <div style="background-color: #2563eb; padding: 28px 24px; text-align: center; color: #ffffff;">
@@ -270,7 +284,7 @@ export async function sendKitOrderAdminNotificationEmail(input: {
 
       <div style="padding: 28px 24px;">
         <p style="color: #334155; font-size: 15px; margin-top: 0;">
-          Hi ${input.adminName || "Admin"}, a new research kit order has been placed and confirmed.
+          Hi ${safe.adminName || "Admin"}, a new research kit order has been placed and confirmed.
         </p>
 
         <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; margin: 20px 0;">
@@ -278,15 +292,15 @@ export async function sendKitOrderAdminNotificationEmail(input: {
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #334155;">
             <tr>
               <td style="padding: 4px 0; color: #64748b;">Order ID:</td>
-              <td style="padding: 4px 0; font-weight: 700; color: #0f172a; text-align: right;">${input.orderId}</td>
+              <td style="padding: 4px 0; font-weight: 700; color: #0f172a; text-align: right;">${safe.orderId}</td>
             </tr>
             <tr>
               <td style="padding: 4px 0; color: #64748b;">Kit Purchased:</td>
-              <td style="padding: 4px 0; font-weight: 600; color: #0f172a; text-align: right;">${input.itemTitle}</td>
+              <td style="padding: 4px 0; font-weight: 600; color: #0f172a; text-align: right;">${safe.itemTitle}</td>
             </tr>
             <tr>
               <td style="padding: 4px 0; color: #64748b;">Quantity:</td>
-              <td style="padding: 4px 0; text-align: right;">${input.quantity}</td>
+              <td style="padding: 4px 0; text-align: right;">${safe.quantity}</td>
             </tr>
             <tr>
               <td style="padding: 4px 0; color: #64748b;">Amount Paid:</td>
@@ -294,17 +308,17 @@ export async function sendKitOrderAdminNotificationEmail(input: {
             </tr>
             <tr>
               <td style="padding: 4px 0; color: #64748b;">Payment Provider:</td>
-              <td style="padding: 4px 0; text-align: right;">${input.provider || "RAZORPAY"}</td>
+              <td style="padding: 4px 0; text-align: right;">${safe.provider || "RAZORPAY"}</td>
             </tr>
           </table>
         </div>
 
         <div style="background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px; margin-bottom: 24px;">
           <h3 style="margin: 0 0 10px 0; font-size: 15px; color: #0f172a;">Customer &amp; Delivery Details</h3>
-          <p style="margin: 4px 0; font-size: 14px; color: #1e293b;"><strong>Name:</strong> ${input.customerName}</p>
-          <p style="margin: 4px 0; font-size: 14px; color: #1e293b;"><strong>Email:</strong> ${input.customerEmail}</p>
-          <p style="margin: 4px 0; font-size: 14px; color: #1e293b;"><strong>Phone:</strong> ${input.customerPhone}</p>
-          <p style="margin: 8px 0 0 0; font-size: 14px; color: #1e293b; line-height: 1.5; whitespace: pre-line;"><strong>Shipping Address:</strong><br />${input.shippingAddress}</p>
+          <p style="margin: 4px 0; font-size: 14px; color: #1e293b;"><strong>Name:</strong> ${safe.customerName}</p>
+          <p style="margin: 4px 0; font-size: 14px; color: #1e293b;"><strong>Email:</strong> ${safe.customerEmail}</p>
+          <p style="margin: 4px 0; font-size: 14px; color: #1e293b;"><strong>Phone:</strong> ${safe.customerPhone}</p>
+          <p style="margin: 8px 0 0 0; font-size: 14px; color: #1e293b; line-height: 1.5; whitespace: pre-line;"><strong>Shipping Address:</strong><br />${safe.shippingAddress}</p>
         </div>
 
         <div style="text-align: center; margin: 28px 0 12px 0;">
@@ -330,7 +344,8 @@ export async function sendCryoInviteEmail(input: {
   itemType: string;
   acceptUrl: string;
 }) {
-  const breadcrumb = input.itemPath.join(" &rsaquo; ");
+  const breadcrumb = input.itemPath.map(escapeHtml).join(" &rsaquo; ");
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
 
@@ -347,18 +362,18 @@ export async function sendCryoInviteEmail(input: {
       <div style="padding: 36px 32px 28px 32px;">
 
         <p style="color: #1e293b; font-size: 15px; line-height: 1.65; margin: 0 0 24px 0;">
-          <strong>${input.ownerName}</strong> has invited you to access their CryoSearch cryogenic repository.
+          <strong>${safe.ownerName}</strong> has invited you to access their CryoSearch cryogenic repository.
         </p>
 
         <!-- Item card -->
         <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 3px solid #0f172a; border-radius: 10px; padding: 16px 20px; margin-bottom: 32px;">
-          <p style="margin: 0 0 4px 0; font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em;">${input.itemType}</p>
+          <p style="margin: 0 0 4px 0; font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em;">${safe.itemType}</p>
           <p style="margin: 0; font-size: 15px; font-weight: 600; color: #0f172a;">${breadcrumb}</p>
         </div>
 
         <!-- CTA -->
         <div style="text-align: center; margin: 0 0 28px 0;">
-          <a href="${input.acceptUrl}"
+          <a href="${safe.acceptUrl}"
              style="display: inline-block; padding: 14px 40px; background-color: #0f172a; color: #ffffff; font-weight: 700; font-size: 14px; text-decoration: none; border-radius: 10px; letter-spacing: 0.01em;">
             Accept Repository Access &rarr;
           </a>
@@ -391,6 +406,7 @@ export async function sendLogbookInviteEmail(input: {
   labName: string;
   acceptUrl: string;
 }) {
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <!-- Header -->
@@ -402,18 +418,18 @@ export async function sendLogbookInviteEmail(input: {
       <!-- Body -->
       <div style="padding: 32px 28px;">
         <p style="color: #1e293b; font-size: 15px; line-height: 1.6; margin: 0 0 20px 0;">
-          <strong>${input.inviterName}</strong> has invited you to join their lab workspace on CellsInVitro.
+          <strong>${safe.inviterName}</strong> has invited you to join their lab workspace on CellsInVitro.
         </p>
 
         <!-- Lab card -->
         <div style="background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px 20px; margin-bottom: 28px;">
           <p style="margin: 0 0 6px 0; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.6px;">Lab Workspace</p>
-          <p style="margin: 0; font-size: 16px; font-weight: 600; color: #0f172a;">${input.labName}</p>
+          <p style="margin: 0; font-size: 16px; font-weight: 600; color: #0f172a;">${safe.labName}</p>
         </div>
 
         <!-- CTA -->
         <div style="text-align: center; margin: 28px 0 24px 0;">
-          <a href="${input.acceptUrl}"
+          <a href="${safe.acceptUrl}"
              style="display: inline-block; padding: 14px 36px; background-color: #0f172a; color: #ffffff; font-weight: 700; font-size: 15px; text-decoration: none; border-radius: 10px; letter-spacing: -0.2px;">
             Accept Invitation &rarr;
           </a>
@@ -464,11 +480,11 @@ export async function notifyKitOrderCreated(paymentId: string) {
       id: payment.id,
       createdAt: payment.createdAt,
       completedAt: payment.completedAt,
-      amount: payment.amount,
+      amount: payment.amount / 100,
       currency: payment.currency,
       quantity: payment.quantity,
       itemTitle,
-      unitAmount: payment.unitAmount,
+      unitAmount: payment.unitAmount === null ? null : payment.unitAmount / 100,
       customerName,
       customerEmail,
       customerPhone,
@@ -493,7 +509,7 @@ export async function notifyKitOrderCreated(paymentId: string) {
         orderId: payment.id,
         itemTitle,
         quantity: payment.quantity,
-        amount: payment.amount,
+        amount: payment.amount / 100,
         currency: payment.currency,
         shippingAddress,
         pdfBuffer,
@@ -526,7 +542,7 @@ export async function notifyKitOrderCreated(paymentId: string) {
         orderId: payment.id,
         itemTitle,
         quantity: payment.quantity,
-        amount: payment.amount,
+        amount: payment.amount / 100,
         currency: payment.currency,
         provider: payment.provider,
       });
@@ -564,6 +580,7 @@ export async function sendWelcomeEmail(input: {
   const dashboardUrl = `${FRONTEND_ORIGIN}/dashboard`;
   const displayName = input.userName || "there";
 
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <div style="background-color: #0f172a; padding: 32px 28px; text-align: center; color: #ffffff;">
@@ -572,9 +589,9 @@ export async function sendWelcomeEmail(input: {
       </div>
 
       <div style="padding: 32px 28px;">
-        <h2 style="font-size: 20px; color: #0f172a; margin: 0 0 12px 0;">Hi ${displayName}, your account is ready!</h2>
+        <h2 style="font-size: 20px; color: #0f172a; margin: 0 0 12px 0;">Hi ${escapeHtml(displayName)}, your account is ready!</h2>
         <p style="color: #475569; font-size: 15px; line-height: 1.6; margin: 0 0 24px 0;">
-          You have successfully registered on CellsInVitro${input.isGoogleSignup ? " via Google" : ""}. Explore our courses, live sessions, research kits, and resource library — all designed to advance your cell culture skills.
+          You have successfully registered on CellsInVitro${safe.isGoogleSignup ? " via Google" : ""}. Explore our courses, live sessions, research kits, and resource library — all designed to advance your cell culture skills.
         </p>
 
         <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px 24px; margin-bottom: 28px;">
@@ -617,6 +634,7 @@ export async function sendWelcomeAdminNotificationEmail(input: {
       ? "Email OTP (passwordless)"
       : "Email &amp; Password";
 
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <div style="background-color: #0f172a; padding: 24px 28px; text-align: center; color: #ffffff;">
@@ -629,11 +647,11 @@ export async function sendWelcomeAdminNotificationEmail(input: {
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #334155;">
             <tr>
               <td style="padding: 5px 0; color: #64748b; width: 40%;">Name:</td>
-              <td style="padding: 5px 0; font-weight: 600; color: #0f172a;">${input.newUserName}</td>
+              <td style="padding: 5px 0; font-weight: 600; color: #0f172a;">${safe.newUserName}</td>
             </tr>
             <tr>
               <td style="padding: 5px 0; color: #64748b;">Email:</td>
-              <td style="padding: 5px 0; color: #0f172a;">${input.newUserEmail}</td>
+              <td style="padding: 5px 0; color: #0f172a;">${safe.newUserEmail}</td>
             </tr>
             <tr>
               <td style="padding: 5px 0; color: #64748b;">Sign-up Method:</td>
@@ -709,6 +727,7 @@ export async function sendCourseEnrollmentConfirmationEmail(input: {
     ? "Free"
     : `${input.currency} ${(input.amount / 100).toFixed(2)}`;
 
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <div style="background-color: #0f172a; padding: 32px 28px; text-align: center; color: #ffffff;">
@@ -717,32 +736,32 @@ export async function sendCourseEnrollmentConfirmationEmail(input: {
       </div>
 
       <div style="padding: 32px 28px;">
-        <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 16px 0;">Hi ${input.userName},</h2>
+        <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 16px 0;">Hi ${safe.userName},</h2>
         <p style="color: #475569; font-size: 15px; line-height: 1.6; margin: 0 0 24px 0;">
-          Your enrolment in <strong>${input.courseTitle}</strong>${input.packageTitle ? ` (part of the <strong>${input.packageTitle}</strong> package)` : ""} has been confirmed. You can start learning immediately.
+          Your enrolment in <strong>${safe.courseTitle}</strong>${safe.packageTitle ? ` (part of the <strong>${safe.packageTitle}</strong> package)` : ""} has been confirmed. You can start learning immediately.
         </p>
 
         <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin-bottom: 24px;">
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #334155;">
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Course:</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${input.courseTitle}</td>
+              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${safe.courseTitle}</td>
             </tr>
             ${
-              input.packageTitle
+              safe.packageTitle
                 ? `<tr>
               <td style="padding: 6px 0; color: #64748b;">Package:</td>
-              <td style="padding: 6px 0; color: #0f172a; text-align: right;">${input.packageTitle}</td>
+              <td style="padding: 6px 0; color: #0f172a; text-align: right;">${safe.packageTitle}</td>
             </tr>`
                 : ""
             }
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Enrolment ID:</td>
-              <td style="padding: 6px 0; font-size: 12px; color: #64748b; text-align: right;">${input.enrollmentId.slice(-12).toUpperCase()}</td>
+              <td style="padding: 6px 0; font-size: 12px; color: #64748b; text-align: right;">${safe.enrollmentId.slice(-12).toUpperCase()}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Access Until:</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${input.expiresAt}</td>
+              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${safe.expiresAt}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Amount Paid:</td>
@@ -788,6 +807,7 @@ export async function sendCourseEnrollmentAdminNotificationEmail(input: {
     ? "Free"
     : `${input.currency} ${(input.amount / 100).toFixed(2)}`;
 
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <div style="background-color: #16a34a; padding: 24px 28px; text-align: center; color: #ffffff;">
@@ -799,19 +819,19 @@ export async function sendCourseEnrollmentAdminNotificationEmail(input: {
         <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; margin-bottom: 20px;">
           <h3 style="margin: 0 0 12px 0; font-size: 14px; color: #0f172a; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Student</h3>
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #334155;">
-            <tr><td style="padding: 4px 0; color: #64748b; width: 35%;">Name:</td><td style="padding: 4px 0; font-weight: 600; color: #0f172a;">${input.userName}</td></tr>
-            <tr><td style="padding: 4px 0; color: #64748b;">Email:</td><td style="padding: 4px 0; color: #0f172a;">${input.userEmail}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b; width: 35%;">Name:</td><td style="padding: 4px 0; font-weight: 600; color: #0f172a;">${safe.userName}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b;">Email:</td><td style="padding: 4px 0; color: #0f172a;">${safe.userEmail}</td></tr>
           </table>
         </div>
 
         <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 18px 20px; margin-bottom: 24px;">
           <h3 style="margin: 0 0 12px 0; font-size: 14px; color: #0f172a; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Enrolment Details</h3>
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #334155;">
-            <tr><td style="padding: 4px 0; color: #64748b; width: 40%;">Course:</td><td style="padding: 4px 0; font-weight: 600; color: #0f172a;">${input.courseTitle}</td></tr>
-            ${input.packageTitle ? `<tr><td style="padding: 4px 0; color: #64748b;">Package:</td><td style="padding: 4px 0; color: #0f172a;">${input.packageTitle}</td></tr>` : ""}
+            <tr><td style="padding: 4px 0; color: #64748b; width: 40%;">Course:</td><td style="padding: 4px 0; font-weight: 600; color: #0f172a;">${safe.courseTitle}</td></tr>
+            ${safe.packageTitle ? `<tr><td style="padding: 4px 0; color: #64748b;">Package:</td><td style="padding: 4px 0; color: #0f172a;">${safe.packageTitle}</td></tr>` : ""}
             <tr><td style="padding: 4px 0; color: #64748b;">Amount:</td><td style="padding: 4px 0; font-weight: 700; color: #16a34a;">${formattedAmount}</td></tr>
-            <tr><td style="padding: 4px 0; color: #64748b;">Access Until:</td><td style="padding: 4px 0; color: #0f172a;">${input.expiresAt}</td></tr>
-            <tr><td style="padding: 4px 0; color: #64748b;">Enrolment ID:</td><td style="padding: 4px 0; font-size: 12px; color: #64748b;">${input.enrollmentId.slice(-12).toUpperCase()}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b;">Access Until:</td><td style="padding: 4px 0; color: #0f172a;">${safe.expiresAt}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b;">Enrolment ID:</td><td style="padding: 4px 0; font-size: 12px; color: #64748b;">${safe.enrollmentId.slice(-12).toUpperCase()}</td></tr>
           </table>
         </div>
 
@@ -908,40 +928,41 @@ export async function sendConsultancyBookingConfirmationEmail(input: {
   const dashboardUrl = `${FRONTEND_ORIGIN}/dashboard/consultancy`;
   const formattedAmount = `${input.currency} ${(input.amount / 100).toFixed(2)}`;
 
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <div style="background: linear-gradient(135deg, #0891b2 0%, #0e7490 100%); padding: 32px 28px; text-align: center; color: #ffffff;">
         <h1 style="font-size: 22px; font-weight: 800; margin: 0 0 6px 0;">Consultation Booking Confirmed!</h1>
-        <p style="color: #a5f3fc; font-size: 14px; margin: 0;">Your session with ${input.consultantName} is booked</p>
+        <p style="color: #a5f3fc; font-size: 14px; margin: 0;">Your session with ${safe.consultantName} is booked</p>
       </div>
 
       <div style="padding: 32px 28px;">
-        <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 16px 0;">Hi ${input.userName},</h2>
+        <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 16px 0;">Hi ${safe.userName},</h2>
         <p style="color: #475569; font-size: 15px; line-height: 1.6; margin: 0 0 24px 0;">
-          Your consultation with <strong>${input.consultantName}</strong> has been confirmed. Please be ready a few minutes before the session starts.
+          Your consultation with <strong>${safe.consultantName}</strong> has been confirmed. Please be ready a few minutes before the session starts.
         </p>
 
         <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin-bottom: 24px;">
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #334155;">
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Consultant:</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${input.consultantName}</td>
+              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${safe.consultantName}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Consultation Type:</td>
-              <td style="padding: 6px 0; color: #0f172a; text-align: right;">${input.consultationType}</td>
+              <td style="padding: 6px 0; color: #0f172a; text-align: right;">${safe.consultationType}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Date:</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${input.date}</td>
+              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${safe.date}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Time:</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${input.startTime} – ${input.endTime}</td>
+              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${safe.startTime} – ${safe.endTime}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Booking ID:</td>
-              <td style="padding: 6px 0; font-size: 12px; color: #64748b; text-align: right;">${input.bookingId.slice(-10).toUpperCase()}</td>
+              <td style="padding: 6px 0; font-size: 12px; color: #64748b; text-align: right;">${safe.bookingId.slice(-10).toUpperCase()}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Amount Paid:</td>
@@ -988,6 +1009,7 @@ export async function sendConsultancyBookingAdminNotificationEmail(input: {
   const adminDashboardUrl = `${FRONTEND_ORIGIN}/admin/consultancy`;
   const formattedAmount = `${input.currency} ${(input.amount / 100).toFixed(2)}`;
 
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <div style="background: linear-gradient(135deg, #0891b2 0%, #0e7490 100%); padding: 24px 28px; text-align: center; color: #ffffff;">
@@ -998,27 +1020,27 @@ export async function sendConsultancyBookingAdminNotificationEmail(input: {
       <div style="padding: 28px;">
         <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; margin-bottom: 20px;">
           <h3 style="margin: 0 0 10px 0; font-size: 13px; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Client</h3>
-          <p style="margin: 2px 0; font-size: 14px; color: #0f172a;"><strong>${input.userName}</strong></p>
-          <p style="margin: 2px 0; font-size: 13px; color: #64748b;">${input.userEmail}${input.userPhone ? ` &bull; ${input.userPhone}` : ""}</p>
+          <p style="margin: 2px 0; font-size: 14px; color: #0f172a;"><strong>${safe.userName}</strong></p>
+          <p style="margin: 2px 0; font-size: 13px; color: #64748b;">${safe.userEmail}${safe.userPhone ? ` &bull; ${safe.userPhone}` : ""}</p>
         </div>
 
         <div style="background-color: #f0fdfe; border: 1px solid #a5f3fc; border-radius: 12px; padding: 18px 20px; margin-bottom: 20px;">
           <h3 style="margin: 0 0 12px 0; font-size: 13px; color: #0891b2; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Booking Details</h3>
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #334155;">
-            <tr><td style="padding: 4px 0; color: #64748b; width: 40%;">Consultant:</td><td style="padding: 4px 0; font-weight: 600; color: #0f172a;">${input.consultantName}</td></tr>
-            <tr><td style="padding: 4px 0; color: #64748b;">Type:</td><td style="padding: 4px 0; color: #0f172a;">${input.consultationType}</td></tr>
-            <tr><td style="padding: 4px 0; color: #64748b;">Date:</td><td style="padding: 4px 0; color: #0f172a;">${input.date}</td></tr>
-            <tr><td style="padding: 4px 0; color: #64748b;">Time:</td><td style="padding: 4px 0; color: #0f172a;">${input.startTime} – ${input.endTime}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b; width: 40%;">Consultant:</td><td style="padding: 4px 0; font-weight: 600; color: #0f172a;">${safe.consultantName}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b;">Type:</td><td style="padding: 4px 0; color: #0f172a;">${safe.consultationType}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b;">Date:</td><td style="padding: 4px 0; color: #0f172a;">${safe.date}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b;">Time:</td><td style="padding: 4px 0; color: #0f172a;">${safe.startTime} – ${safe.endTime}</td></tr>
             <tr><td style="padding: 4px 0; color: #64748b;">Amount Paid:</td><td style="padding: 4px 0; font-weight: 700; color: #0891b2;">${formattedAmount}</td></tr>
-            <tr><td style="padding: 4px 0; color: #64748b;">Booking ID:</td><td style="padding: 4px 0; font-size: 12px; color: #64748b;">${input.bookingId.slice(-10).toUpperCase()}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b;">Booking ID:</td><td style="padding: 4px 0; font-size: 12px; color: #64748b;">${safe.bookingId.slice(-10).toUpperCase()}</td></tr>
           </table>
         </div>
 
         ${
-          input.notes
+          safe.notes
             ? `<div style="background-color: #fefce8; border: 1px solid #fef08a; border-radius: 10px; padding: 14px 18px; margin-bottom: 20px;">
           <p style="margin: 0 0 4px 0; font-size: 12px; color: #854d0e; font-weight: 700; text-transform: uppercase;">Client Notes</p>
-          <p style="margin: 0; font-size: 14px; color: #713f12; line-height: 1.5;">${input.notes}</p>
+          <p style="margin: 0; font-size: 14px; color: #713f12; line-height: 1.5;">${safe.notes}</p>
         </div>`
             : ""
         }
@@ -1131,6 +1153,7 @@ export async function sendResourceAccessConfirmationEmail(input: {
       ? "Resource Module"
       : "Resource File";
 
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <div style="background: linear-gradient(135deg, #ea580c 0%, #dc2626 100%); padding: 32px 28px; text-align: center; color: #ffffff;">
@@ -1139,16 +1162,16 @@ export async function sendResourceAccessConfirmationEmail(input: {
       </div>
 
       <div style="padding: 32px 28px;">
-        <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 16px 0;">Hi ${input.userName},</h2>
+        <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 16px 0;">Hi ${safe.userName},</h2>
         <p style="color: #475569; font-size: 15px; line-height: 1.6; margin: 0 0 24px 0;">
-          You now have access to <strong>${input.resourceTitle}</strong>. Head to your resources dashboard to start exploring the material.
+          You now have access to <strong>${safe.resourceTitle}</strong>. Head to your resources dashboard to start exploring the material.
         </p>
 
         <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin-bottom: 24px;">
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #334155;">
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Resource:</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${input.resourceTitle}</td>
+              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; text-align: right;">${safe.resourceTitle}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Access Type:</td>
@@ -1156,7 +1179,7 @@ export async function sendResourceAccessConfirmationEmail(input: {
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Access ID:</td>
-              <td style="padding: 6px 0; font-size: 12px; color: #64748b; text-align: right;">${input.accessId.slice(-10).toUpperCase()}</td>
+              <td style="padding: 6px 0; font-size: 12px; color: #64748b; text-align: right;">${safe.accessId.slice(-10).toUpperCase()}</td>
             </tr>
             <tr>
               <td style="padding: 6px 0; color: #64748b;">Amount Paid:</td>
@@ -1207,6 +1230,7 @@ export async function sendResourceAccessAdminNotificationEmail(input: {
       ? "Resource Module"
       : "Resource File";
 
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
       <div style="background: linear-gradient(135deg, #ea580c 0%, #dc2626 100%); padding: 24px 28px; text-align: center; color: #ffffff;">
@@ -1217,16 +1241,16 @@ export async function sendResourceAccessAdminNotificationEmail(input: {
       <div style="padding: 28px;">
         <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; margin-bottom: 20px;">
           <h3 style="margin: 0 0 10px 0; font-size: 13px; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">User</h3>
-          <p style="margin: 2px 0; font-size: 14px; color: #0f172a;"><strong>${input.userName}</strong> &bull; ${input.userEmail}</p>
+          <p style="margin: 2px 0; font-size: 14px; color: #0f172a;"><strong>${safe.userName}</strong> &bull; ${safe.userEmail}</p>
         </div>
 
         <div style="background-color: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px; padding: 18px 20px; margin-bottom: 24px;">
           <h3 style="margin: 0 0 12px 0; font-size: 13px; color: #ea580c; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Access Details</h3>
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #334155;">
-            <tr><td style="padding: 4px 0; color: #64748b; width: 40%;">Resource:</td><td style="padding: 4px 0; font-weight: 600; color: #0f172a;">${input.resourceTitle}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b; width: 40%;">Resource:</td><td style="padding: 4px 0; font-weight: 600; color: #0f172a;">${safe.resourceTitle}</td></tr>
             <tr><td style="padding: 4px 0; color: #64748b;">Access Type:</td><td style="padding: 4px 0; color: #0f172a;">${scopeLabel}</td></tr>
             <tr><td style="padding: 4px 0; color: #64748b;">Amount:</td><td style="padding: 4px 0; font-weight: 700; color: #ea580c;">${formattedAmount}</td></tr>
-            <tr><td style="padding: 4px 0; color: #64748b;">Access ID:</td><td style="padding: 4px 0; font-size: 12px; color: #64748b;">${input.accessId.slice(-10).toUpperCase()}</td></tr>
+            <tr><td style="padding: 4px 0; color: #64748b;">Access ID:</td><td style="padding: 4px 0; font-size: 12px; color: #64748b;">${safe.accessId.slice(-10).toUpperCase()}</td></tr>
           </table>
         </div>
 
@@ -1304,23 +1328,24 @@ export async function sendStockLabInviteEmail(input: {
   acceptUrl: string;
 }) {
   const subject = `You've been invited to join ${input.labName} on CellsInVitro`;
+  const safe = escapeFields(input);
   const html = `
     <div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
       <h2 style="color: #0f172a; margin-top: 0;">Lab Workspace Invitation</h2>
       <p style="color: #475569; font-size: 14px; line-height: 1.6;">
-        <strong>${input.inviterName}</strong> has invited you to join the lab workspace <strong>${input.labName}</strong> as a <strong>${input.role}</strong>.
+        <strong>${safe.inviterName}</strong> has invited you to join the lab workspace <strong>${safe.labName}</strong> as a <strong>${safe.role}</strong>.
       </p>
       <p style="color: #475569; font-size: 14px; line-height: 1.6;">
         Accept this invitation to start collaborating on lab stock, reagents, inventory tracking, and stock requests.
       </p>
       <div style="margin: 28px 0; text-align: center;">
-        <a href="${input.acceptUrl}" style="background-color: #0f172a; color: #ffffff; padding: 12px 28px; text-decoration: none; font-weight: 600; font-size: 14px; border-radius: 12px; display: inline-block;">
+        <a href="${safe.acceptUrl}" style="background-color: #0f172a; color: #ffffff; padding: 12px 28px; text-decoration: none; font-weight: 600; font-size: 14px; border-radius: 12px; display: inline-block;">
           Accept Invitation
         </a>
       </div>
       <p style="color: #94a3b8; font-size: 12px;">
         If you cannot click the button above, copy and paste this link into your browser:<br>
-        <a href="${input.acceptUrl}" style="color: #2563eb;">${input.acceptUrl}</a>
+        <a href="${safe.acceptUrl}" style="color: #2563eb;">${safe.acceptUrl}</a>
       </p>
     </div>
   `;
@@ -1362,7 +1387,7 @@ export async function notifyLmsPaymentCompleted(input: {
         </div>
 
         <div style="padding: 32px 28px;">
-          <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 16px 0;">Hello ${userName},</h2>
+          <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 16px 0;">Hello ${escapeHtml(userName)},</h2>
           <p style="color: #475569; font-size: 15px; line-height: 1.6; margin: 0 0 24px 0;">
             Thank you for your purchase! Your payment has been confirmed and access to your selected LMS section(s) is now active.
           </p>
@@ -1414,7 +1439,7 @@ export async function notifyLmsPaymentCompleted(input: {
         `
           <div style="font-family: sans-serif; padding: 20px;">
             <h3>New LMS Purchase</h3>
-            <p><strong>User:</strong> ${userName} (${payment.user.email})</p>
+            <p><strong>User:</strong> ${escapeHtml(userName)} (${escapeHtml(payment.user.email)})</p>
             <p><strong>Sections:</strong> ${sectionsUnlocked.join(", ")}</p>
             <p><strong>Amount:</strong> ${amountStr}</p>
             <p><strong>Payment ID:</strong> ${payment.id}</p>
@@ -1427,4 +1452,102 @@ export async function notifyLmsPaymentCompleted(input: {
   }
 }
 
+// ─── Cancellations ───────────────────────────────────────────────────────────
 
+/** Tell the customer and the admins that a kit order or consultation was cancelled. */
+export async function notifyCancellation(input: {
+  kind: "Kit order" | "Consultation";
+  reference: string;
+  title: string;
+  customerEmail: string | null | undefined;
+  cancelledBy: "USER" | "ADMIN";
+  reason: string | null;
+  refundDue: boolean;
+}) {
+  try {
+    const safe = escapeFields({
+      title: input.title,
+      reference: input.reference.slice(-8).toUpperCase(),
+      reason: input.reason || "Not provided",
+    });
+    const refundLine = input.refundDue
+      ? "A refund is due and will be processed to the original payment method as described in our Refund Policy."
+      : "No refund is due for this cancellation.";
+    const html = `
+      <div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
+        <h2 style="color: #0f172a; margin-top: 0;">${input.kind} cancelled</h2>
+        <p style="color: #475569; font-size: 14px; line-height: 1.6;">
+          <strong>${safe.title}</strong> (ref #${safe.reference}) was cancelled by ${input.cancelledBy === "ADMIN" ? "CellsInVitro" : "the customer"}.
+        </p>
+        <p style="color: #475569; font-size: 14px; line-height: 1.6;">Reason: ${safe.reason}</p>
+        <p style="color: #475569; font-size: 14px; line-height: 1.6;">${refundLine}</p>
+        <p style="color: #94a3b8; font-size: 12px;">Questions? Write to ${CONTACT_EMAIL}.</p>
+      </div>
+    `;
+    const subject = `${input.kind} cancelled: ${input.title}`;
+
+    const recipients = await collectAdminEmails();
+    recipients.add(CONTACT_EMAIL);
+    if (input.customerEmail) recipients.add(input.customerEmail.trim().toLowerCase());
+    for (const to of recipients) {
+      await sendEmail(to, subject, html);
+    }
+  } catch (err) {
+    console.error("[email] Error in notifyCancellation:", err);
+  }
+}
+
+// ─── Account security notices ────────────────────────────────────────────────
+
+function noticeHtml(title: string, body: string) {
+  return `
+    <div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
+      <h2 style="color: #0f172a; margin-top: 0;">${title}</h2>
+      ${body}
+      <p style="color: #94a3b8; font-size: 12px;">Questions? Write to ${CONTACT_EMAIL}.</p>
+    </div>
+  `;
+}
+
+const paragraph = (text: string) => `<p style="color: #475569; font-size: 14px; line-height: 1.6;">${text}</p>`;
+
+export async function sendExistingAccountEmail(input: { to: string }) {
+  return sendEmail(
+    input.to,
+    "You already have a CellsInVitro account",
+    noticeHtml(
+      "You already have an account",
+      paragraph("Someone tried to register with this email address. You already have an account, so please sign in instead. You can reset your password from the sign-in page.") +
+        paragraph(`<a href="${FRONTEND_ORIGIN}/login">Go to sign in</a>`) +
+        paragraph("If this was not you, you can ignore this message.")
+    )
+  );
+}
+
+export async function sendPasswordChangedEmail(input: { to: string }) {
+  return sendEmail(
+    input.to,
+    "Your CellsInVitro password was changed",
+    noticeHtml(
+      "Password changed",
+      paragraph("Your password was changed and every device was signed out.") +
+        paragraph(`If you did not do this, contact ${CONTACT_EMAIL} immediately.`)
+    )
+  );
+}
+
+/** Tell administrators about a serious security event. */
+export async function notifySecurityAlert(input: { type: string; message: string; email: string | null }) {
+  const recipients = await collectAdminEmails();
+  recipients.add(CONTACT_EMAIL);
+  const html = noticeHtml(
+    "Security alert",
+    paragraph(`<strong>${escapeHtml(input.type)}</strong>`) +
+      paragraph(escapeHtml(input.message)) +
+      (input.email ? paragraph(`Account: ${escapeHtml(input.email)}`) : "") +
+      paragraph(`<a href="${FRONTEND_ORIGIN}/admin/monitoring">Open monitoring</a>`)
+  );
+  for (const to of recipients) {
+    await sendEmail(to, `[SECURITY] ${input.type}`, html);
+  }
+}

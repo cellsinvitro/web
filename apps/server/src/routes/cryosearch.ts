@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
 import { sendCryoInviteEmail } from "../lib/email.js";
+import { rateLimit } from "../lib/rate-limit.js";
+import { effectiveRole } from "../lib/request-context.js";
+import { requireSection } from "../lib/entitlements.js";
 
 export const cryoSearchRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -150,9 +153,9 @@ function resolveItem(
 async function hasRepoAccess(userId: string): Promise<boolean> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { role: true },
+    select: { id: true, role: true },
   });
-  if (user?.role === "ADMIN") return true;
+  if (user && effectiveRole(user) === "ADMIN") return true;
 
   const access = await prisma.lmsAccess.findFirst({
     where: {
@@ -225,6 +228,8 @@ cryoSearchRoutes.post("/invite", async (c) => {
 
   if (!body) throw new HTTPException(400, { message: "Request body is required" });
 
+  await requireSection(ownerId, "lms_repo");
+
   const email = body.email?.trim().toLowerCase();
   const itemId = body.itemId?.trim().toLowerCase() || WORKSPACE_ITEM_ID;
 
@@ -293,6 +298,8 @@ cryoSearchRoutes.post("/invite", async (c) => {
   });
   const ownerName = owner?.name || owner?.email || "A collaborator";
 
+  await rateLimit(`cryo-invite:${ownerId}`, 20, 60 * 60 * 1000, "Too many invitations.");
+
   // Create invite token (expire any existing identical pending invites first)
   await prisma.cryoInvite.deleteMany({
     where: { ownerId, inviteeEmail: email, itemId, usedAt: null },
@@ -312,9 +319,8 @@ cryoSearchRoutes.post("/invite", async (c) => {
     },
   });
 
-  // Send email — always log the accept URL so it's accessible even if email fails
+  // The accept URL is returned to the owner so it can be shared if email fails.
   const acceptUrl = `${FRONTEND_ORIGIN}/cyrosearch?invite=${token}`;
-  console.log(`[cryo-invite] Accept URL for ${email}: ${acceptUrl}`);
 
   const emailSent = await sendCryoInviteEmail({
     to: email,
@@ -325,7 +331,7 @@ cryoSearchRoutes.post("/invite", async (c) => {
   });
 
   if (!emailSent) {
-    console.warn(`[cryo-invite] Email delivery failed for ${email}. Invite token: ${token}. Accept URL: ${acceptUrl}`);
+    console.warn("[cryo-invite] Email delivery failed");
   }
 
   return c.json({ success: true, emailSent, acceptUrl });

@@ -5,6 +5,7 @@ import { prisma } from "../lib/prisma.js";
 import { resolveKitImageUrl } from "../lib/kits.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
 import { requireAdmin } from "../middleware/admin.js";
+import { cancelKitOrder, normalizeReason } from "../lib/cancellation.js";
 
 export const adminOrdersRoutes = new Hono<{ Variables: AuthVariables }>();
 adminOrdersRoutes.use("*", requireAuth, requireAdmin);
@@ -64,6 +65,11 @@ function serializeOrder(order: AdminOrderPayload, apiBaseUrl: string) {
     estimatedDeliveryAt: order.estimatedDeliveryAt?.toISOString() || null,
     shippedAt: order.shippedAt?.toISOString() || null,
     deliveredAt: order.deliveredAt?.toISOString() || null,
+    cancelledAt: order.cancelledAt?.toISOString() || null,
+    cancelledBy: order.cancelledBy,
+    cancellationReason: order.cancellationReason,
+    refundStatus: order.refundStatus,
+    refundedAt: order.refundedAt?.toISOString() || null,
     user: order.user,
     events: events.map((event) => ({
       id: event.id,
@@ -157,6 +163,20 @@ adminOrdersRoutes.patch("/orders/:id", async (c) => {
   if (estimatedDeliveryAt instanceof Date && Number.isNaN(estimatedDeliveryAt.getTime())) {
     throw new HTTPException(400, { message: "Invalid estimated delivery date" });
   }
+  if (order.fulfillmentStatus === "CANCELLED") {
+    throw new HTTPException(409, { message: "This order is cancelled and cannot be updated" });
+  }
+  if (nextStatus === "CANCELLED") {
+    // Shared path: restocks the kit, records the refund due and emails both sides.
+    await cancelKitOrder({
+      paymentId: order.id,
+      by: "ADMIN",
+      actorId: c.get("user").sub,
+      reason: normalizeReason(body.note),
+    });
+    const cancelled = await prisma.payment.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude });
+    return c.json({ order: serializeOrder(cancelled, apiBaseUrl(c)) });
+  }
   const now = new Date();
   const updated = await prisma.$transaction(async (transaction) => {
     const result = await transaction.payment.update({
@@ -168,6 +188,7 @@ adminOrdersRoutes.patch("/orders/:id", async (c) => {
         ...(body.estimatedDeliveryAt !== undefined ? { estimatedDeliveryAt } : {}),
         ...(nextStatus === "SHIPPED" && !order.shippedAt ? { shippedAt: now } : {}),
         ...(nextStatus === "DELIVERED" && !order.deliveredAt ? { deliveredAt: now } : {}),
+        ...(nextStatus === "RETURNED" && !order.refundStatus && order.amount > 0 ? { refundStatus: "PENDING" } : {}),
       },
       include: orderInclude,
     });
@@ -183,4 +204,26 @@ adminOrdersRoutes.patch("/orders/:id", async (c) => {
     return result;
   });
   return c.json({ order: serializeOrder(updated, apiBaseUrl(c)) });
+});
+
+// Records that the money was returned (the refund itself is issued in Razorpay).
+adminOrdersRoutes.post("/orders/:id/refund", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { note?: string };
+  const claimed = await prisma.payment.updateMany({
+    where: { id: c.req.param("id"), kitId: { not: null }, refundStatus: "PENDING" },
+    data: {
+      refundStatus: "PROCESSED",
+      refundedAt: new Date(),
+      refundNote: normalizeReason(body.note),
+      status: "REFUNDED",
+    },
+  });
+  if (claimed.count !== 1) {
+    throw new HTTPException(409, { message: "No refund is pending for this order" });
+  }
+  const order = await prisma.payment.findUniqueOrThrow({
+    where: { id: c.req.param("id") },
+    include: orderInclude,
+  });
+  return c.json({ order: serializeOrder(order, apiBaseUrl(c)) });
 });

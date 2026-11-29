@@ -17,7 +17,7 @@ export default async function LoginPage({
   const oauthError = params.error;
   const initialTab = params.tab === "register" ? "register" : "login";
   const redirectTo =
-    params.redirect?.startsWith("/") && !params.redirect.startsWith("//")
+    params.redirect && /^\/(?![/\\])/.test(params.redirect)
       ? params.redirect
       : "/dashboard";
 

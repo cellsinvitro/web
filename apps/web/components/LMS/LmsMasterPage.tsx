@@ -13,6 +13,7 @@ import {
 } from "@/lib/api";
 import CryoSearchApp, { type CryoWorkspaceTab } from "./CryoSearchApp";
 import LmsPurchaseModal from "./LmsPurchaseModal";
+import ServicePoster from "@/components/posters/ServicePoster";
 
 const ACCESS_TAB_FALLBACK: LmsMasterTab = {
   id: "access",
@@ -560,6 +561,8 @@ export default function LmsMasterPage() {
           </div>
         </div>
       </section>
+
+      <ServicePoster posterKey="lms" className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8" />
 
       {/* =================================================================== */}
       {/* 2. HORIZONTAL TABS BAR (Backend-editable tabs + right action link)   */}

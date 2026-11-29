@@ -7,6 +7,7 @@ import {
   uploadImageToCloudinary,
 } from "../lib/cloudinary.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
+import { requireAdmin } from "../middleware/admin.js";
 import { prisma } from "../lib/prisma.js";
 import { publicUserSelect, toPublicUser } from "../lib/user.js";
 
@@ -17,7 +18,6 @@ const ALLOWED_IMAGE_TYPES = new Set([
   "image/png",
   "image/webp",
   "image/gif",
-  "image/svg+xml",
 ]);
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB
@@ -52,9 +52,10 @@ mediaRoutes.get("/assets", (c) => {
 
 /**
  * POST /media/upload
- * Generic image upload endpoint to Cloudinary.
+ * Generic image upload endpoint to Cloudinary. Admin only: users change their
+ * own picture through /media/avatar.
  */
-mediaRoutes.post("/upload", async (c) => {
+mediaRoutes.post("/upload", requireAuth, requireAdmin, async (c) => {
   if (!isCloudinaryConfigured()) {
     throw new HTTPException(503, {
       message: "Cloudinary is not configured on the server",
@@ -85,7 +86,10 @@ mediaRoutes.post("/upload", async (c) => {
     });
   }
 
-  const folder = String(formData.get("folder") || "cellsinvitro/uploads");
+  const requestedFolder = String(formData.get("folder") || "cellsinvitro/uploads");
+  const folder = /^cellsinvitro(\/[a-z0-9_-]+)*$/i.test(requestedFolder)
+    ? requestedFolder
+    : "cellsinvitro/uploads";
   const buffer = Buffer.from(await file.arrayBuffer());
 
   try {
@@ -103,6 +107,7 @@ mediaRoutes.post("/upload", async (c) => {
       height: uploadResult.height,
     });
   } catch (error) {
+    if (error instanceof HTTPException) throw error;
     const message =
       error instanceof Error ? error.message : "Failed to upload image to Cloudinary";
     throw new HTTPException(500, { message });

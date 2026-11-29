@@ -36,6 +36,13 @@ const sections = [
     ],
   },
   {
+    title: "Activity records",
+    paragraphs: [
+      "To keep the service secure and to support users, we record the pages visited and actions taken on the website, such as signing in, placing or cancelling an order, and using a tool. A record may include your account, a random identifier stored in your browser, the time, IP address and browser type. We do not record passwords or the contents of what you type.",
+      "Only authorised CellsInVitro administrators can view these records. They are deleted automatically after 90 days, and are removed immediately if you delete your account.",
+    ],
+  },
+  {
     title: "Research-use content",
     paragraphs: [
       "Information and materials on CellsInVitro are provided for research and educational purposes. They are not medical advice, diagnostic advice, or a substitute for professional judgment. Please review product documentation and applicable safety information before use.",
@@ -44,7 +51,7 @@ const sections = [
   {
     title: "Changes and contact",
     paragraphs: [
-      "We may update this policy as our services or legal requirements change. The updated version will be posted on this page with a revised effective date. For privacy questions or requests, contact us at cellsinvitro@gmail.com.",
+      "We may update this policy as our services or legal requirements change. The updated version will be posted on this page with a revised effective date. For privacy questions or requests, contact us at info@cellsinvitro.com.",
     ],
   },
 ];
@@ -59,7 +66,7 @@ export default function PrivacyPage() {
             <p className="text-[11px] font-semibold uppercase tracking-[0.25em] text-slate-400">Legal</p>
             <h1 className="mt-3 text-4xl font-semibold tracking-tight text-slate-950 sm:text-5xl">Privacy Policy</h1>
             <p className="mt-5 max-w-2xl text-base leading-7 text-slate-500">How CellsInVitro handles information across our website, accounts, research resources, courses, and kit services.</p>
-            <p className="mt-4 text-xs font-medium uppercase tracking-[0.18em] text-slate-400">Effective September 8, 2026</p>
+            <p className="mt-4 text-xs font-medium uppercase tracking-[0.18em] text-slate-400">Effective November 29, 2026</p>
           </header>
           <div className="divide-y divide-slate-200">
             {sections.map((section) => <section key={section.title} className="py-8"><h2 className="text-xl font-semibold tracking-tight text-slate-950">{section.title}</h2>{section.paragraphs.map((paragraph) => <p key={paragraph} className="mt-3 text-sm leading-7 text-slate-600">{paragraph}</p>)}</section>)}

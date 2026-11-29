@@ -1,8 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { prisma } from "../lib/prisma.js";
 import { sendStockLabInviteEmail } from "../lib/email.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
+import { requireLabSection } from "../lib/entitlements.js";
 
 export const stockRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -57,12 +59,16 @@ async function requireStockPermission(
     throw new HTTPException(403, { message: "Stock Management module is not enabled in this workspace's plan." });
   }
 
-  // Owner always has full access
-  if (workspace.ownerId === userId) return true;
-
   const member = await prisma.labMember.findUnique({
     where: { labId_userId: { labId, userId } },
   });
+  if (workspace.ownerId !== userId && !member) {
+    throw new HTTPException(403, { message: "Not a member of this lab" });
+  }
+  await requireLabSection(labId, userId, "lms_stock");
+
+  // Owner always has full access
+  if (workspace.ownerId === userId) return true;
   if (!member) throw new HTTPException(403, { message: "Not a member of this lab" });
 
   // OWNER/ADMIN roles have full access
@@ -83,6 +89,11 @@ async function getStockPermissions(labId: string, userId: string) {
 
   const isModuleEnabled = Array.isArray(workspace.enabledModules) && workspace.enabledModules.includes("STOCK");
   if (!isModuleEnabled) return null;
+  // Only members reach the purchase check, so outsiders learn nothing about the lab.
+  const participates =
+    workspace.ownerId === userId ||
+    (await prisma.labMember.count({ where: { labId, userId } })) > 0;
+  if (participates) await requireLabSection(labId, userId, "lms_stock");
 
   if (workspace.ownerId === userId) {
     return {
@@ -111,6 +122,33 @@ async function getStockPermissions(labId: string, userId: string) {
     canRestockStock: member.canRestockStock,
     canManageStockSettings: member.canManageStockSettings,
   };
+}
+
+/**
+ * Records referenced by id in a request body must belong to the same lab,
+ * otherwise their names would leak across labs when the item is read back.
+ */
+async function assertLabReferences(
+  labId: string,
+  refs: { categoryId?: unknown; locationId?: unknown; tagIds?: unknown; parentId?: unknown }
+) {
+  const missing = (what: string) => new HTTPException(400, { message: `${what} not found in this lab` });
+
+  if (refs.categoryId) {
+    const found = await prisma.stockCategory.count({ where: { id: String(refs.categoryId), labId } });
+    if (!found) throw missing("Category");
+  }
+  for (const id of [refs.locationId, refs.parentId]) {
+    if (!id) continue;
+    const found = await prisma.location.count({ where: { id: String(id), labId } });
+    if (!found) throw missing("Location");
+  }
+  if (refs.tagIds !== undefined && refs.tagIds !== null) {
+    if (!Array.isArray(refs.tagIds)) throw new HTTPException(400, { message: "tagIds must be a list" });
+    const ids = [...new Set(refs.tagIds.map(String))];
+    const found = await prisma.stockTag.count({ where: { id: { in: ids }, labId } });
+    if (found !== ids.length) throw missing("Tag");
+  }
 }
 
 function computeStockStatus(
@@ -411,6 +449,8 @@ stockRoutes.post("/lab/:labId/items", async (c) => {
   if (!name?.trim()) throw new HTTPException(400, { message: "Item name is required" });
   if (typeof pricePaise !== "number" || pricePaise < 0) throw new HTTPException(400, { message: "Invalid price" });
   const qty = typeof initialQty === "number" ? initialQty : 0;
+  if (qty < 0) throw new HTTPException(400, { message: "Quantity cannot be negative" });
+  await assertLabReferences(labId, { categoryId, locationId, tagIds });
 
   const result = await prisma.$transaction(async (tx) => {
     const item = await tx.stockItem.create({
@@ -510,6 +550,7 @@ stockRoutes.patch("/lab/:labId/items/:itemId", async (c) => {
     categoryId, hazardStatus, storageTemperature, locationId, remarks, tagIds,
   } = body;
 
+  await assertLabReferences(labId, { categoryId, locationId, tagIds });
   const locationChanged = locationId !== undefined && locationId !== item.locationId;
 
   const updated = await prisma.$transaction(async (tx) => {
@@ -600,6 +641,10 @@ stockRoutes.post("/lab/:labId/transactions/issue", async (c) => {
 
   if (!Array.isArray(items) || items.length === 0) {
     throw new HTTPException(400, { message: "At least one item is required" });
+  }
+
+  if (new Set(items.map((i) => i.itemId)).size !== items.length) {
+    throw new HTTPException(400, { message: "Each item may only be listed once" });
   }
 
   const stockItems = await prisma.stockItem.findMany({
@@ -928,6 +973,7 @@ stockRoutes.post("/lab/:labId/locations", async (c) => {
   const { name, parentId, sortOrder } = body;
 
   if (!name?.trim()) throw new HTTPException(400, { message: "Location name is required" });
+  await assertLabReferences(labId, { parentId });
 
   const location = await prisma.location.create({
     data: { labId, name: name.trim(), parentId: parentId || null, sortOrder: sortOrder ?? 0 },
@@ -946,6 +992,8 @@ stockRoutes.patch("/lab/:labId/locations/:locationId", async (c) => {
   const body = await c.req.json();
   const existing = await prisma.location.findFirst({ where: { id: locationId, labId } });
   if (!existing) throw new HTTPException(404, { message: "Location not found" });
+  if (body.parentId === locationId) throw new HTTPException(400, { message: "A location cannot contain itself" });
+  await assertLabReferences(labId, { parentId: body.parentId });
 
   const updated = await prisma.location.update({
     where: { id: locationId },
@@ -971,7 +1019,8 @@ stockRoutes.delete("/lab/:labId/locations/:locationId", async (c) => {
     throw new HTTPException(409, { message: `Cannot delete: ${inUse} item(s) reference this location` });
   }
 
-  await prisma.location.delete({ where: { id: locationId } });
+  const removed = await prisma.location.deleteMany({ where: { id: locationId, labId } });
+  if (removed.count !== 1) throw new HTTPException(404, { message: "Location not found" });
   return c.json({ success: true });
 });
 
@@ -1040,7 +1089,8 @@ stockRoutes.delete("/lab/:labId/categories/:categoryId", async (c) => {
     throw new HTTPException(409, { message: `Cannot delete: ${inUse} item(s) use this category` });
   }
 
-  await prisma.stockCategory.delete({ where: { id: categoryId } });
+  const removed = await prisma.stockCategory.deleteMany({ where: { id: categoryId, labId } });
+  if (removed.count !== 1) throw new HTTPException(404, { message: "Category not found" });
   return c.json({ success: true });
 });
 
@@ -1100,6 +1150,8 @@ stockRoutes.delete("/lab/:labId/tags/:tagId", async (c) => {
 
   await requireStockPermission(labId, userId, "canManageStockSettings");
 
+  const tag = await prisma.stockTag.findFirst({ where: { id: tagId, labId } });
+  if (!tag) throw new HTTPException(404, { message: "Tag not found" });
   await prisma.stockItemTag.deleteMany({ where: { tagId } });
   await prisma.stockTag.delete({ where: { id: tagId } });
 
@@ -1218,6 +1270,14 @@ stockRoutes.post("/lab/:labId/members/add-by-email", async (c) => {
   const role = (body.role === "ADMIN" ? "ADMIN" : "MEMBER") as "ADMIN" | "MEMBER";
   const perms = body.permissions || {};
 
+  if (role === "ADMIN") {
+    const lab = await prisma.labWorkspace.findUnique({ where: { id: labId }, select: { ownerId: true } });
+    const me = await prisma.labMember.findUnique({ where: { labId_userId: { labId, userId } } });
+    if (lab?.ownerId !== userId && me?.role !== "OWNER" && me?.role !== "ADMIN") {
+      throw new HTTPException(403, { message: "Only the lab owner or an admin can invite another admin" });
+    }
+  }
+
   // Check if target user is ALREADY an active member of this lab
   const targetUser = await prisma.user.findUnique({ where: { email } });
   if (targetUser) {
@@ -1237,7 +1297,7 @@ stockRoutes.post("/lab/:labId/members/add-by-email", async (c) => {
     throw new HTTPException(409, { message: `An invitation is already pending for '${email}'` });
   }
 
-  const token = Math.random().toString(36).substring(2) + Date.now().toString(36);
+  const token = randomBytes(24).toString("hex");
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
   const invite = await prisma.labInvite.create({
@@ -1404,6 +1464,11 @@ stockRoutes.post("/invites/accept", async (c) => {
   });
 
   if (!invite) throw new HTTPException(404, { message: "Invalid invitation token" });
+
+  const invitee = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+  if (!invitee || invitee.email.toLowerCase() !== invite.inviteeEmail.toLowerCase()) {
+    throw new HTTPException(403, { message: "This invitation was sent to a different email address" });
+  }
   if (invite.status !== "PENDING") {
     throw new HTTPException(400, { message: `Invitation has already been ${invite.status.toLowerCase()}` });
   }

@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { prisma } from "../lib/prisma.js";
 import { getCloudinaryImageUrl, getCloudinaryPublicId, isCloudinaryStorageKey } from "../lib/cloudinary.js";
 import { readStudyMaterialFile } from "../lib/study-materials.js";
+import { publicImageType } from "../lib/storage-path.js";
 import {
   createRazorpayOrder,
   getRazorpayKeyId,
@@ -10,7 +11,13 @@ import {
   verifyRazorpaySignature,
 } from "../lib/razorpay.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
-import { notifyConsultancyBooking } from "../lib/email.js";
+import { completeBooking } from "../lib/fulfillment.js";
+import {
+  canCustomerCancelBooking,
+  cancelConsultation,
+  CONSULTANCY_CANCEL_WINDOW_HOURS,
+  normalizeReason,
+} from "../lib/cancellation.js";
 
 const consultantInclude = {
   category: true,
@@ -72,11 +79,10 @@ consultancyRoutes.get("/consultants", async (c) => {
 
 consultancyRoutes.get("/images/:storageKey", async (c) => {
   const storageKey = decodeURIComponent(c.req.param("storageKey"));
-  if (isCloudinaryStorageKey(storageKey)) throw new HTTPException(404, { message: "Consultant image not found" });
+  const mimeType = publicImageType(storageKey);
+  if (isCloudinaryStorageKey(storageKey) || !mimeType) throw new HTTPException(404, { message: "Consultant image not found" });
   let fileData: Buffer;
   try { fileData = await readStudyMaterialFile(storageKey); } catch { throw new HTTPException(404, { message: "Consultant image not found" }); }
-  const extension = storageKey.split(".").pop()?.toLowerCase();
-  const mimeType = extension === "png" ? "image/png" : extension === "webp" ? "image/webp" : extension === "gif" ? "image/gif" : "image/jpeg";
   return new Response(fileData, { headers: { "Content-Type": mimeType, "Content-Disposition": "inline", "Cache-Control": "public, max-age=86400" } });
 });
 
@@ -129,7 +135,7 @@ consultancyRoutes.get("/my-bookings", async (c) => {
   const userId = c.get("user").sub;
 
   const bookings = await prisma.consultancyBooking.findMany({
-    where: { userId, status: { in: ["CONFIRMED", "COMPLETED"] } },
+    where: { userId, status: { in: ["CONFIRMED", "COMPLETED", "CANCELLED"] } },
     include: {
       consultant: { include: { category: true } },
       slot: true,
@@ -137,7 +143,31 @@ consultancyRoutes.get("/my-bookings", async (c) => {
     orderBy: [{ createdAt: "desc" }],
   });
 
-  return c.json({ bookings });
+  return c.json({
+    bookings: bookings.map((booking) => ({
+      ...booking,
+      canCancel: canCustomerCancelBooking(booking),
+    })),
+    cancelWindowHours: CONSULTANCY_CANCEL_WINDOW_HOURS,
+  });
+});
+
+consultancyRoutes.post("/bookings/:id/cancel", async (c) => {
+  const userId = c.get("user").sub;
+  const body = (await c.req.json().catch(() => ({}))) as { reason?: string };
+
+  const booking = await prisma.consultancyBooking.findFirst({
+    where: { id: c.req.param("id"), userId },
+  });
+  if (!booking) throw new HTTPException(404, { message: "Booking not found" });
+  if (!canCustomerCancelBooking(booking)) {
+    throw new HTTPException(409, {
+      message: `Only confirmed sessions starting more than ${CONSULTANCY_CANCEL_WINDOW_HOURS} hours from now can be cancelled. Please contact info@cellsinvitro.com.`,
+    });
+  }
+
+  await cancelConsultation({ bookingId: booking.id, by: "USER", reason: normalizeReason(body.reason) });
+  return c.json({ success: true });
 });
 
 consultancyRoutes.post("/create-order", async (c) => {
@@ -220,7 +250,7 @@ consultancyRoutes.post("/create-order", async (c) => {
   let order;
   try {
     order = await createRazorpayOrder({
-      amount: consultant.hourlyRate,
+      amount: consultant.hourlyRate / 100, // stored in paise
       currency: consultant.currency,
       receipt: booking.id,
       notes: {
@@ -269,6 +299,14 @@ consultancyRoutes.post("/verify", async (c) => {
     return c.json({ success: true, alreadyConfirmed: true });
   }
 
+  if (booking.status !== "PENDING") {
+    throw new HTTPException(409, { message: "This booking can no longer be paid for." });
+  }
+  // The signature must belong to the order created for this booking.
+  if (!booking.providerOrderId || booking.providerOrderId !== body.razorpay_order_id) {
+    throw new HTTPException(400, { message: "Order ID mismatch" });
+  }
+
   const valid = verifyRazorpaySignature(
     body.razorpay_order_id,
     body.razorpay_payment_id,
@@ -280,24 +318,12 @@ consultancyRoutes.post("/verify", async (c) => {
     throw new HTTPException(400, { message: "Payment verification failed" });
   }
 
-  await prisma.$transaction(async (tx) => {
-    await tx.consultancyBooking.update({
-      where: { id: booking.id },
-      data: {
-        status: "CONFIRMED",
-        providerPaymentId: body.razorpay_payment_id,
-      },
+  const result = await completeBooking(booking.id, body.razorpay_payment_id);
+  if (result === "slot_taken") {
+    throw new HTTPException(409, {
+      message: "This slot was just taken. Your payment will be refunded.",
     });
-
-    await tx.consultantSlot.update({
-      where: { id: booking.slotId },
-      data: { isBooked: true },
-    });
-  });
-
-  notifyConsultancyBooking(booking.id).catch((err) =>
-    console.error("[consultancy] Failed to send booking confirmation email:", err)
-  );
+  }
 
   return c.json({ success: true });
 });

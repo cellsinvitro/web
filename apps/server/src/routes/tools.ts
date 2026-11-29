@@ -3,8 +3,8 @@ import { HTTPException } from "hono/http-exception";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
 import { requireAdmin } from "../middleware/admin.js";
-import { getAccessTokenFromRequest } from "../lib/cookies.js";
-import { verifyAccessToken } from "../lib/jwt.js";
+import { authenticate } from "../lib/request-context.js";
+import { fitFourPL } from "../lib/ic50.js";
 import {
   ensureToolDefaults,
   checkUserToolAccess,
@@ -17,14 +17,7 @@ export const toolsRoutes = new Hono<{ Variables: AuthVariables }>();
 
 // Helper to extract optional authenticated user without failing
 async function getOptionalUser(c: any): Promise<string | null> {
-  const token = getAccessTokenFromRequest(c);
-  if (!token) return null;
-  try {
-    const user = await verifyAccessToken(token);
-    return user.sub;
-  } catch {
-    return null;
-  }
+  return (await authenticate(c))?.userId ?? null;
 }
 
 // ============================================================================
@@ -288,10 +281,24 @@ toolsRoutes.post("/calculate/:toolKey", requireAuth, async (c) => {
       totalCounted,
     };
   } else if (toolKey === "ic50") {
-    if (!Array.isArray(body.points) || body.points.length < 4) {
-      throw new HTTPException(400, { message: "At least 4 data points required for IC50 fitting" });
+    if (!Array.isArray(body.points) || body.points.length < 4 || body.points.length > 200) {
+      throw new HTTPException(400, { message: "Between 4 and 200 data points are required for IC50 fitting" });
     }
-    calculationResult = { verified: true, pointsCount: body.points.length };
+    const points = (body.points as Array<{ concentration?: unknown; response?: unknown }>).map((point) => ({
+      concentration: Number(point?.concentration),
+      response: Number(point?.response),
+    }));
+    if (points.some((point) => !Number.isFinite(point.concentration) || !Number.isFinite(point.response))) {
+      throw new HTTPException(400, { message: "Every data point needs a numeric concentration and response" });
+    }
+    try {
+      calculationResult = fitFourPL(points);
+    } catch (error) {
+      throw new HTTPException(400, { message: error instanceof Error ? error.message : "Error fitting IC50 curve" });
+    }
+    if (!calculationResult) {
+      throw new HTTPException(400, { message: "A curve could not be fitted to this data" });
+    }
   } else {
     calculationResult = { verified: true };
   }

@@ -292,7 +292,11 @@ export function generateVerificationHash(
   userId: string,
   courseId: string
 ) {
-  const secret = process.env.CERTIFICATE_SECRET || "cellsinvitro-cert-secret";
+  // Never a value that is visible in the source code.
+  const secret = process.env.CERTIFICATE_SECRET || `certificate:${process.env.JWT_REFRESH_SECRET}`;
+  if (!process.env.CERTIFICATE_SECRET && !process.env.JWT_REFRESH_SECRET) {
+    throw new Error("CERTIFICATE_SECRET is not configured");
+  }
   return createHash("sha256")
     .update(`${certificateNumber}:${userId}:${courseId}:${secret}`)
     .digest("hex")

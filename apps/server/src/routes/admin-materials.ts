@@ -101,6 +101,7 @@ adminMaterialsRoutes.post("/", async (c) => {
     for (const storageKey of storedKeys) {
       await deleteStoredStudyMaterial(storageKey);
     }
+    if (error instanceof HTTPException) throw error;
     const message =
       error instanceof Error ? error.message : "Failed to store uploaded files";
     throw new HTTPException(500, { message });
@@ -232,6 +233,7 @@ adminMaterialsRoutes.post("/:id/files", async (c) => {
     for (const storageKey of storedKeys) {
       await deleteStoredStudyMaterial(storageKey);
     }
+    if (error instanceof HTTPException) throw error;
     const message =
       error instanceof Error ? error.message : "Failed to store uploaded files";
     throw new HTTPException(500, { message });

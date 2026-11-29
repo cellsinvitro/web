@@ -7,6 +7,7 @@ import Navbar from "@/components/Navbar";
 import { fetchCourseCatalog, type Course, type CoursePackage } from "@/lib/api";
 import { formatPrice } from "@/lib/courses";
 import DiscountedPrice from "@/components/DiscountedPrice";
+import ServicePoster from "@/components/posters/ServicePoster";
 
 export default function CoursesPage() {
   const [courses, setCourses] = useState<Course[]>([]);
@@ -37,6 +38,8 @@ export default function CoursesPage() {
             Self-paced, payment-gated courses in cell culture and molecular biology.
             Complete modules, pass assessments, and earn verifiable certificates.
           </p>
+
+          <ServicePoster posterKey="courses" className="mt-8" />
 
           {loading ? (
             <p className="mt-10 text-sm text-slate-500">Loading catalog…</p>

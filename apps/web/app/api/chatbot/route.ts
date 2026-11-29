@@ -91,8 +91,55 @@ async function getModelCandidates(apiKey: string): Promise<string[]> {
   return defaultPreferred;
 }
 
+const API_ORIGIN = (
+  process.env.API_ORIGIN || (process.env.VERCEL ? "https://cellsinvitro.onrender.com" : "http://localhost:3000")
+).replace(/\/$/, "");
+
+/** Ask the API to count this question; it keeps counts across all instances. */
+async function isOverSharedLimit(request: NextRequest, ip: string) {
+  const headers = new Headers({ "x-browser-client": "web", "x-forwarded-for": ip });
+  if (process.env.PROXY_SHARED_SECRET) {
+    headers.set("x-proxy-secret", process.env.PROXY_SHARED_SECRET);
+    headers.set("x-client-ip", ip);
+  }
+  try {
+    const response = await fetch(`${API_ORIGIN}/limits/chatbot`, {
+      method: "POST",
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(3000),
+    });
+    return response.status === 429;
+  } catch {
+    // API unreachable: the local limit below still applies.
+    return false;
+  }
+}
+
+const MAX_MESSAGES = 20;
+const MAX_MESSAGE_CHARS = 4000;
+const REQUESTS_PER_MINUTE = 15;
+const recentRequests = new Map<string, number[]>();
+
+/** Per-instance limit; enough to stop a single client draining the API credit. */
+function isRateLimited(ip: string) {
+  const now = Date.now();
+  const hits = (recentRequests.get(ip) || []).filter((time) => now - time < 60_000);
+  if (recentRequests.size > 5000) recentRequests.clear();
+  recentRequests.set(ip, [...hits, now]);
+  return hits.length >= REQUESTS_PER_MINUTE;
+}
+
 export async function POST(request: NextRequest) {
   try {
+    const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    if (isRateLimited(ip) || (await isOverSharedLimit(request, ip))) {
+      return NextResponse.json(
+        { error: "Too many questions at once. Please wait a minute and try again." },
+        { status: 429 }
+      );
+    }
+
     const apiKey = process.env.GROQ_API_KEY;
 
     if (!apiKey || apiKey.includes("your_groq_api_key_here") || apiKey.trim() === "") {
@@ -127,10 +174,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const boundedMessages = chatMessages.slice(-MAX_MESSAGES).map((m) => ({
+      role: m.role,
+      content: String(m.content ?? "").slice(0, MAX_MESSAGE_CHARS),
+    }));
+
     // Prepend system prompt
     const fullMessages: Message[] = [
       { role: "system", content: SYSTEM_PROMPT },
-      ...chatMessages,
+      ...boundedMessages,
     ];
 
     const candidateModels = await getModelCandidates(apiKey);

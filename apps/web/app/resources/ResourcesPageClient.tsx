@@ -9,6 +9,7 @@ import DiscountedPrice from "@/components/DiscountedPrice";
 import { fetchStudyMaterials } from "@/lib/api";
 import type { StudyMaterial } from "@/lib/api";
 import GlobalLoader from "@/components/GlobalLoader";
+import ServicePoster from "@/components/posters/ServicePoster";
 
 import {
   formatResourceDate,
@@ -90,6 +91,8 @@ export default function ResourcesPageClient() {
               </div>
             ) : null}
           </div>
+
+          <ServicePoster posterKey="resources" className="mt-10" />
 
           {loading ? (
             <GlobalLoader fullScreen={false} sublabel="Loading resources..." />

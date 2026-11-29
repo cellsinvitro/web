@@ -7,6 +7,7 @@ import KitModuleTree from "@/components/KitModuleTree";
 import type { ResearchKit } from "@/lib/api";
 import { KIT_CATEGORIES } from "@/lib/kits";
 import GlobalLoader from "@/components/GlobalLoader";
+import ServicePoster from "@/components/posters/ServicePoster";
 
 type KitFilter = "All" | (typeof KIT_CATEGORIES)[number];
 
@@ -90,6 +91,8 @@ export default function ResearchKits({
             antioxidant, and metabolic research applications.
           </p>
         </div>
+
+        {standalone ? <ServicePoster posterKey="kits" className="mt-8" /> : null}
 
         <div className="mt-7 flex flex-wrap justify-center gap-2">
           {filters.map((filter) => {

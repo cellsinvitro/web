@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import CalculationLoader from "@/components/tools/CalculationLoader";
 import { useToolAccess } from "@/lib/useToolAccess";
 import ToolUsageBar from "@/components/tools/ToolUsageBar";
 import LoginRequiredModal from "@/components/tools/LoginRequiredModal";
@@ -568,7 +569,9 @@ export default function MolarityCalculator() {
         </div>
 
         <div className="mt-4">
-          {mode === "mass" && calculatedMassGrams !== null ? (
+          {calculating ? (
+            <CalculationLoader />
+          ) : mode === "mass" && calculatedMassGrams !== null ? (
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                 Solute Mass Required

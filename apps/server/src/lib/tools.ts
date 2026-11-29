@@ -233,6 +233,9 @@ export async function consumeToolUsage(userId: string, toolKey: string) {
   const today = getKolkataDateString(now);
 
   return prisma.$transaction(async (tx) => {
+    // Serialise concurrent calculations by one user so the quota cannot be raced.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+
     // Check if active subscriber
     const activeSub = await tx.userToolSubscription.findFirst({
       where: {
@@ -279,14 +282,13 @@ export async function consumeToolUsage(userId: string, toolKey: string) {
     }
 
     // Free user check
-    const [override, generalSetting, usageAgg] = await Promise.all([
-      tx.userToolQuotaOverride.findUnique({ where: { userId } }),
-      tx.toolGeneralSetting.findUnique({ where: { id: "default" } }),
-      tx.toolDailyUsage.aggregate({
-        where: { userId, usageDate: today },
-        _sum: { count: true },
-      }),
-    ]);
+    // One at a time: a transaction has a single database connection.
+    const override = await tx.userToolQuotaOverride.findUnique({ where: { userId } });
+    const generalSetting = await tx.toolGeneralSetting.findUnique({ where: { id: "default" } });
+    const usageAgg = await tx.toolDailyUsage.aggregate({
+      where: { userId, usageDate: today },
+      _sum: { count: true },
+    });
 
     const dailyLimit = override ? override.dailyLimit : (generalSetting?.dailyFreeLimit ?? 1);
     const usedToday = usageAgg._sum.count ?? 0;

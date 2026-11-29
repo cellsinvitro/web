@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { createPaymentOrder, verifyPayment } from "@/lib/api";
-import { setAccessToken } from "@/lib/auth-storage";
+import { useAuth } from "@/context/AuthContext";
 
 type RazorpayResponse = {
   razorpay_order_id: string;
@@ -57,6 +57,7 @@ export default function PaymentModal({
   uploadedFileName,
   referenceFileName,
 }: PaymentModalProps) {
+  const { user } = useAuth();
   const [userName, setUserName] = useState("");
   const [userEmail, setUserEmail] = useState("");
   const [userPhone, setUserPhone] = useState("");
@@ -72,6 +73,10 @@ export default function PaymentModal({
 
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      setError("Please sign in to pay. Use the sign-in link above, then return to this page.");
+      return;
+    }
     if (!userEmail || !userName) {
       setError("Please fill in your name and email address.");
       return;
@@ -88,24 +93,17 @@ export default function PaymentModal({
         paymentId?: string;
         amount?: number;
         currency?: string;
-        accessToken?: string;
       } | null = null;
 
-      try {
-        backendOrder = await createPaymentOrder({
-          docServiceTitle: serviceTitle,
-          customAmount: totalPrice,
-          customerName: userName.trim(),
-          customerEmail: userEmail.trim().toLowerCase(),
-          customerPhone: userPhone.trim(),
-        });
-
-        if (backendOrder?.accessToken) {
-          setAccessToken(backendOrder.accessToken);
-        }
-      } catch (err) {
-        console.warn("[PaymentModal] Backend order creation error:", err);
-      }
+      // The server works out the price; failures are shown, never reported as success.
+      backendOrder = await createPaymentOrder({
+        docServiceTitle: serviceTitle,
+        docQuantity: quantity,
+        docRate: unitPrice,
+        customerName: userName.trim(),
+        customerEmail: userEmail.trim().toLowerCase(),
+        customerPhone: userPhone.trim(),
+      });
 
       if (backendOrder?.free) {
         const confirmedOrderId = backendOrder.paymentId || `CIV-DOC-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -114,22 +112,14 @@ export default function PaymentModal({
         setIsProcessing(false);
         setIsSuccess(true);
         setTimeout(() => {
-          window.location.href = "http://localhost:3001/dashboard/orders";
+          window.location.href = "/dashboard/orders";
         }, 1500);
         return;
       }
 
       const scriptLoaded = await loadRazorpayScript();
       if (!scriptLoaded || !window.Razorpay || !backendOrder?.orderId || !backendOrder?.keyId) {
-        const confirmedOrderId = backendOrder?.paymentId || `CIV-DOC-${Math.floor(100000 + Math.random() * 900000)}`;
-        setOrderId(confirmedOrderId);
-        setPaymentId(confirmedOrderId);
-        setIsProcessing(false);
-        setIsSuccess(true);
-        setTimeout(() => {
-          window.location.href = "http://localhost:3001/dashboard/orders";
-        }, 1500);
-        return;
+        throw new Error("The payment gateway could not be loaded. You have not been charged.");
       }
 
       const checkoutOptions: Record<string, unknown> = {
@@ -172,29 +162,26 @@ export default function PaymentModal({
               });
             } catch (err) {
               console.error("[PaymentModal] Payment verification error:", err);
+              setError(
+                `We could not confirm your payment (${response.razorpay_payment_id}). Please email info@cellsinvitro.com.`
+              );
+              setIsProcessing(false);
+              return;
             }
           }
 
-          const confirmedOrderId =
-            response.razorpay_order_id ||
-            backendOrder?.paymentId ||
-            `CIV-DOC-${Math.floor(100000 + Math.random() * 900000)}`;
-          const confirmedPaymentId =
-            response.razorpay_payment_id || `PAY-${Date.now()}`;
-
-          setOrderId(confirmedOrderId);
-          setPaymentId(confirmedPaymentId);
+          setOrderId(response.razorpay_order_id);
+          setPaymentId(response.razorpay_payment_id);
           setIsProcessing(false);
           setIsSuccess(true);
 
           setTimeout(() => {
-            window.location.href = "http://localhost:3001/dashboard/orders";
+            window.location.href = "/dashboard/orders";
           }, 1500);
         },
         modal: {
           ondismiss: () => {
             setIsProcessing(false);
-            window.location.href = "http://localhost:3001/dashboard/orders";
           },
         },
       };
@@ -216,7 +203,7 @@ export default function PaymentModal({
     setIsSuccess(false);
     setError(null);
     onClose();
-    window.location.href = "http://localhost:3001/dashboard/orders";
+    window.location.href = "/dashboard/orders";
   };
 
   return (
@@ -245,6 +232,13 @@ export default function PaymentModal({
                 <p className="text-xs text-slate-600">100% Encrypted • Instant Processing</p>
               </div>
             </div>
+
+            {!user ? (
+              <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                <a href="/login?redirect=%2Fdocument-services" className="font-bold underline">Sign in or create an account</a>{" "}
+                to place this order.
+              </p>
+            ) : null}
 
             {/* Order Summary */}
             <div className="mt-4 rounded-xl bg-slate-100 p-4 border border-slate-300">

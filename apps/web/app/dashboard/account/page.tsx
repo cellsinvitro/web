@@ -1,5 +1,6 @@
 "use client";
 
+import DeviceSessions from "@/components/DeviceSessions";
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -279,6 +280,8 @@ export default function DashboardAccountPage() {
             </Link>
           </section>
         ) : null}
+
+        <DeviceSessions />
 
         {/* Danger Zone */}
         <section className="overflow-hidden rounded-2xl border border-red-200/80 bg-linear-to-br from-red-50/50 via-white to-red-50/20 p-6 shadow-xs">

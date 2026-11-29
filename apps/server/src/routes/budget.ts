@@ -2,12 +2,17 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
+import { requireSection } from "../lib/entitlements.js";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
 export const budgetRoutes = new Hono<{ Variables: AuthVariables }>();
 
 budgetRoutes.use("*", requireAuth);
+budgetRoutes.use("*", async (c, next) => {
+  await requireSection(c.get("user").sub, "lms_budget");
+  await next();
+});
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 

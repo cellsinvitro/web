@@ -1,9 +1,13 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useCallback, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import GoogleSignInButton from "@/components/GoogleSignInButton";
+import TurnstileWidget, { TURNSTILE_SITE_KEY } from "@/components/TurnstileWidget";
+import { ApiError } from "@/lib/auth-fetch";
+import { MIN_PASSWORD_LENGTH, passwordHint } from "@/lib/password";
 
 const googleErrors: Record<string, string> = {
   google: "Google sign-in failed. Please try again.",
@@ -42,6 +46,11 @@ export default function AuthForm({
     return googleErrors[oauthError] ?? googleErrors.google ?? null;
   });
   const [submitting, setSubmitting] = useState(false);
+  const [needsCaptcha, setNeedsCaptcha] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  // Each challenge answer can be used once, so the widget is replaced after a try.
+  const [captchaRound, setCaptchaRound] = useState(0);
+  const onCaptcha = useCallback((token: string) => setCaptchaToken(token), []);
 
   const switchTab = (next: AuthTab) => {
     setTab(next);
@@ -60,8 +69,8 @@ export default function AuthForm({
       setError("Please enter your name.");
       return;
     }
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
       return;
     }
     setSendingOtp(true);
@@ -91,7 +100,7 @@ export default function AuthForm({
 
     try {
       if (tab === "login") {
-        await login(email.trim(), password);
+        await login(email.trim(), password, captchaToken || undefined);
       } else {
         if (!otpCode.trim() || !/^\d{6}$/.test(otpCode.trim())) {
           setError("Please enter the 6-digit OTP code sent to your email.");
@@ -102,6 +111,9 @@ export default function AuthForm({
       }
       router.push(redirectTo);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "CAPTCHA_REQUIRED") setNeedsCaptcha(true);
+      setCaptchaToken("");
+      setCaptchaRound((round) => round + 1);
       setError(
         err instanceof Error
           ? err.message
@@ -187,7 +199,6 @@ export default function AuthForm({
                   type={showPassword ? "text" : "password"}
                   name="password"
                   required
-                  minLength={8}
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -204,6 +215,11 @@ export default function AuthForm({
                   {showPassword ? <EyeOffIcon /> : <EyeIcon />}
                 </button>
               </div>
+              <span className="mt-1.5 block text-right">
+                <Link href="/forgot-password" className="text-xs font-semibold text-slate-600 hover:underline">
+                  Forgot password?
+                </Link>
+              </span>
             </label>
           </div>
         ) : otpStep === 1 ? (
@@ -249,11 +265,11 @@ export default function AuthForm({
                   type={showPassword ? "text" : "password"}
                   name="password"
                   required
-                  minLength={8}
+                  minLength={MIN_PASSWORD_LENGTH}
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="At least 8 characters"
+                  placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
                   className={`${inputClassName} pr-11`}
                 />
                 <button
@@ -266,6 +282,7 @@ export default function AuthForm({
                   {showPassword ? <EyeOffIcon /> : <EyeIcon />}
                 </button>
               </div>
+              <span className="mt-1.5 block text-xs text-slate-500">{passwordHint}</span>
             </label>
           </div>
         ) : (
@@ -334,6 +351,10 @@ export default function AuthForm({
             {error}
           </p>
         )}
+
+        {tab === "login" && needsCaptcha && TURNSTILE_SITE_KEY ? (
+          <TurnstileWidget key={captchaRound} onToken={onCaptcha} />
+        ) : null}
 
         {tab === "register" && otpStep === 1 ? (
           <button

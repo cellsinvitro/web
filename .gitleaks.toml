@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Throwaway values used only by the local test server"
+regexTarget = "match"
+regexes = ['''local-(test-)?[a-z-]*(secret|key)[a-z0-9-]*''', '''rzp_test_localonly''']

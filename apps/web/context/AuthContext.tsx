@@ -18,7 +18,7 @@ import {
   updateProfile,
   deleteAccount as deleteAccountApi,
 } from "@/lib/api";
-import type { AuthUser, Designation } from "@/lib/auth-storage";
+import { clearLegacyToken, type AuthUser, type Designation } from "@/lib/auth-storage";
 import GlobalLoader from "@/components/GlobalLoader";
 
 type ProfileUpdateInput = {
@@ -29,7 +29,7 @@ type ProfileUpdateInput = {
 type AuthContextValue = {
   user: AuthUser | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, captchaToken?: string) => Promise<void>;
   sendOtp: (email: string, purpose?: "LOGIN" | "REGISTRATION" | "PASSWORD_RESET") => Promise<void>;
   loginWithOtp: (email: string, code: string) => Promise<void>;
   register: (name: string, email: string, password: string, code: string) => Promise<void>;
@@ -49,6 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
 
+    clearLegacyToken();
     fetchCurrentUser()
       .then((current) => {
         if (active) setUser(current);
@@ -62,8 +63,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const data = await loginUser({ email, password });
+  const login = useCallback(async (email: string, password: string, captchaToken?: string) => {
+    const data = await loginUser({ email, password, captchaToken });
     setUser(data.user);
   }, []);
 

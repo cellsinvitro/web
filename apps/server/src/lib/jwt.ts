@@ -17,7 +17,7 @@ function getAccessExpiresIn() {
   return process.env.JWT_ACCESS_EXPIRES_IN || "15m";
 }
 
-function getRefreshExpiresIn() {
+export function getRefreshExpiresIn() {
   return process.env.JWT_REFRESH_EXPIRES_IN || "7d";
 }
 
@@ -55,6 +55,10 @@ export function getAccessExpiresInSeconds() {
 export type AccessTokenPayload = {
   sub: string;
   email: string;
+  /** Session the token belongs to. */
+  sid: string;
+  /** "upload" tokens can only send course files. */
+  scope?: "upload";
 };
 
 export type RefreshTokenPayload = {
@@ -62,25 +66,24 @@ export type RefreshTokenPayload = {
   jti: string;
 };
 
-export async function signAccessToken(payload: AccessTokenPayload) {
-  return new SignJWT({ email: payload.email })
+export async function signAccessToken(payload: AccessTokenPayload, expiresIn = getAccessExpiresIn()) {
+  return new SignJWT({ email: payload.email, sid: payload.sid, ...(payload.scope ? { scope: payload.scope } : {}) })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.sub)
     .setIssuedAt()
-    .setExpirationTime(getAccessExpiresIn())
+    .setExpirationTime(expiresIn)
     .sign(getSecret("JWT_ACCESS_SECRET"));
 }
 
-export async function verifyAccessToken(token: string) {
-  const { payload } = await jwtVerify(token, getSecret("JWT_ACCESS_SECRET"));
-  const sub = payload.sub;
-  const email = payload.email;
+export async function verifyAccessToken(token: string): Promise<AccessTokenPayload> {
+  const { payload } = await jwtVerify(token, getSecret("JWT_ACCESS_SECRET"), { algorithms: ["HS256"] });
+  const { sub, email, sid, scope } = payload;
 
-  if (typeof sub !== "string" || typeof email !== "string") {
+  if (typeof sub !== "string" || typeof email !== "string" || typeof sid !== "string") {
     throw new Error("Invalid access token payload");
   }
 
-  return { sub, email } satisfies AccessTokenPayload;
+  return { sub, email, sid, ...(scope === "upload" ? { scope } : {}) };
 }
 
 export async function signRefreshToken(userId: string) {
@@ -100,7 +103,7 @@ export async function signRefreshToken(userId: string) {
 }
 
 export async function verifyRefreshToken(token: string) {
-  const { payload } = await jwtVerify(token, getSecret("JWT_REFRESH_SECRET"));
+  const { payload } = await jwtVerify(token, getSecret("JWT_REFRESH_SECRET"), { algorithms: ["HS256"] });
   const sub = payload.sub;
   const jti = payload.jti;
 

@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import CalculationLoader from "@/components/tools/CalculationLoader";
 import {
   type DataPoint,
   type FitResult,
-  fitFourPL,
   formatSci,
   fourPL,
   generateCurvePoints,
@@ -634,7 +634,7 @@ export default function IC50Calculator() {
     loginRequired,
     quotaExceeded,
     accessError,
-    verifyAndConsume,
+    calculateAndConsume,
     clearAccessErrors,
   } = useToolAccess("ic50");
 
@@ -666,16 +666,15 @@ export default function IC50Calculator() {
     setParseErrors([]);
     clearAccessErrors();
 
-    const allowed = await verifyAndConsume();
-    if (!allowed) {
-      if (!user) setShowLoginModal(true);
-      return;
-    }
-
     setIsCalculating(true);
     try {
-      const result = fitFourPL(processedPoints);
-      setFitResult(result);
+      // The curve is fitted on the server, which also applies the daily limit.
+      const response = await calculateAndConsume<FitResult>({ points: processedPoints });
+      if (!response?.result) {
+        if (!user) setShowLoginModal(true);
+        return;
+      }
+      setFitResult(response.result);
     } catch (error) {
       setParseErrors([
         error instanceof Error ? error.message : "Error fitting IC50 curve",
@@ -869,7 +868,11 @@ export default function IC50Calculator() {
 
         {processedPoints && (
           <div className="min-w-0">
-            {fitResult ? (
+            {isCalculating ? (
+              <section className="flex h-full min-h-48 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50/60 px-6">
+                <CalculationLoader label="Fitting the dose-response curve…" />
+              </section>
+            ) : fitResult ? (
               <section>
                 <div className="flex items-center gap-3">
                   <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-950 text-xs font-semibold text-white">
@@ -1025,7 +1028,7 @@ export default function IC50Calculator() {
                     <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
                       Predicted vs observed
                     </p>
-                    <div className="mt-2">
+                    <div className="mt-2 overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead>
                           <tr className="text-slate-500">

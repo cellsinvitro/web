@@ -600,7 +600,7 @@ export default function AdminToolsPage() {
             </button>
           </div>
 
-          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
+          <div className="overflow-x-auto rounded-3xl border border-slate-200 bg-white shadow-xs">
             <table className="w-full text-left text-xs sm:text-sm">
               <thead className="border-b border-slate-100 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
@@ -854,7 +854,7 @@ export default function AdminToolsPage() {
             </button>
           </div>
 
-          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
+          <div className="overflow-x-auto rounded-3xl border border-slate-200 bg-white shadow-xs">
             <table className="w-full text-left text-xs sm:text-sm">
               <thead className="border-b border-slate-100 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
@@ -1052,7 +1052,7 @@ export default function AdminToolsPage() {
                   Users with Calculations Today ({usageStats.date})
                 </h3>
 
-                <div className="overflow-hidden rounded-2xl border border-slate-100">
+                <div className="overflow-x-auto rounded-2xl border border-slate-100">
                   <table className="w-full text-left text-xs sm:text-sm">
                     <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                       <tr>

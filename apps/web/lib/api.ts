@@ -1,11 +1,5 @@
-import {
-  clearAccessToken,
-  getAccessToken,
-  setAccessToken,
-  type AuthResponse,
-  type AuthUser,
-  type Designation,
-} from "./auth-storage";
+import { type AuthResponse, type AuthUser, type Designation } from "./auth-storage";
+import { API_URL, authFetch, toApiError } from "./auth-fetch";
 import type {
   AllowedUsersModel,
   LabActivityModel,
@@ -14,36 +8,11 @@ import type {
   SentRequest,
 } from "./cyrosearch/types";
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "/api";
 const UPLOAD_API_URL =
   process.env.NEXT_PUBLIC_UPLOAD_API_URL?.replace(/\/$/, "") ||
   (typeof window !== "undefined" && window.location.hostname !== "localhost"
     ? "https://cellsinvitro.onrender.com"
     : API_URL);
-
-type ApiErrorBody = {
-  error?: string;
-};
-
-async function parseError(response: Response) {
-  const data = (await response.json().catch(() => null)) as ApiErrorBody | null;
-  return data?.error || "Something went wrong. Please try again.";
-}
-
-async function refreshAccessToken() {
-  const response = await fetch(`${API_URL}/auth/refresh`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify({}),
-  });
-
-  if (!response.ok) return false;
-  const data = (await response.json()) as AuthResponse;
-  if (data.accessToken) setAccessToken(data.accessToken);
-  return true;
-}
 
 export async function apiFetch<T>(
   path: string,
@@ -51,30 +20,37 @@ export async function apiFetch<T>(
   retry = true
 ): Promise<T> {
   const headers = new Headers(options.headers);
-  const accessToken = getAccessToken();
-  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
   if (!headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-    credentials: "include",
-  });
-
-  if (response.status === 401 && retry) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return apiFetch<T>(path, options, false);
-    }
-  }
-
+  const response = await authFetch(`${API_URL}${path}`, { ...options, headers }, retry);
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await toApiError(response);
   }
 
   return response.json() as Promise<T>;
+}
+
+/** POST a multipart form; the browser sets the Content-Type boundary itself. */
+export async function uploadFile<T>(path: string, formData: FormData): Promise<T> {
+  const response = await authFetch(`${API_URL}${path}`, { method: "POST", body: formData });
+  if (!response.ok) {
+    throw await toApiError(response);
+  }
+  return response.json() as Promise<T>;
+}
+
+/**
+ * Large course files go straight to the API server, where our cookies are not
+ * sent, using a short-lived token that can only upload.
+ */
+async function uploadServerFetch(path: string, init: RequestInit) {
+  const { token } = await apiFetch<{ token: string }>("/auth/upload-token", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  return fetch(`${UPLOAD_API_URL}${path}`, { ...init, headers: { Authorization: `Bearer ${token}` } });
 }
 
 export async function registerUser(input: {
@@ -91,11 +67,10 @@ export async function registerUser(input: {
     },
     false
   );
-  if (data.accessToken) setAccessToken(data.accessToken);
   return data;
 }
 
-export async function loginUser(input: { email: string; password: string }) {
+export async function loginUser(input: { email: string; password: string; captchaToken?: string }) {
   const data = await apiFetch<AuthResponse>(
     "/auth/login",
     {
@@ -104,7 +79,6 @@ export async function loginUser(input: { email: string; password: string }) {
     },
     false
   );
-  if (data.accessToken) setAccessToken(data.accessToken);
   return data;
 }
 
@@ -389,7 +363,6 @@ export async function verifyOtpApi(input: {
     },
     false
   );
-  if (data.accessToken) setAccessToken(data.accessToken);
   return data;
 }
 
@@ -406,8 +379,6 @@ export async function logoutUser() {
     );
   } catch {
     // Cookie clear still happens server-side when the request succeeds.
-  } finally {
-    clearAccessToken();
   }
 }
 
@@ -435,7 +406,6 @@ export async function deleteAccount() {
   const data = await apiFetch<{ success: boolean; message: string }>("/auth/me", {
     method: "DELETE",
   });
-  clearAccessToken();
   return data;
 }
 
@@ -838,21 +808,15 @@ export async function uploadAdminStudyMaterial(input: {
     formData.append("files", file);
   }
 
-  const response = await fetch(`${API_URL}/admin/materials`, {
+  const response = await authFetch(`${API_URL}/admin/materials`, {
     method: "POST",
     credentials: "include",
     body: formData,
   });
 
-  if (response.status === 401) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return uploadAdminStudyMaterial(input);
-    }
-  }
 
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await toApiError(response);
   }
 
   const data = (await response.json()) as { material: StudyMaterial };
@@ -861,29 +825,22 @@ export async function uploadAdminStudyMaterial(input: {
 
 async function uploadAdminMaterialFiles(
   materialId: string,
-  files: File[],
-  retry = true
+  files: File[]
 ) {
   const formData = new FormData();
   for (const file of files) {
     formData.append("files", file);
   }
 
-  const response = await fetch(`${API_URL}/admin/materials/${materialId}/files`, {
+  const response = await authFetch(`${API_URL}/admin/materials/${materialId}/files`, {
     method: "POST",
     credentials: "include",
     body: formData,
   });
 
-  if (response.status === 401 && retry) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return uploadAdminMaterialFiles(materialId, files, false);
-    }
-  }
 
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await toApiError(response);
   }
 
   const data = (await response.json()) as { material: StudyMaterial };
@@ -913,21 +870,15 @@ export async function updateAdminStudyMaterial(
   }
   if (input.originalPrice !== undefined) formData.append("originalPrice", String(input.originalPrice ?? ""));
 
-  const response = await fetch(`${API_URL}/admin/materials/${id}`, {
+  const response = await authFetch(`${API_URL}/admin/materials/${id}`, {
     method: "PATCH",
     credentials: "include",
     body: formData,
   });
 
-  if (response.status === 401) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return updateAdminStudyMaterial(id, input);
-    }
-  }
 
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await toApiError(response);
   }
 
   const data = (await response.json()) as { material: StudyMaterial };
@@ -982,18 +933,11 @@ export async function downloadStudyMaterialFile(
   file: StudyMaterialFile
 ) {
   const url = `${getStudyMaterialFileDownloadUrl(materialId, file.id)}?t=${file.updatedAt}`;
-  const response = await fetch(url, { credentials: "include" });
+  const response = await authFetch(url);
 
-  if (response.status === 401) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return downloadStudyMaterialFile(materialId, file);
-    }
-    throw new Error("Please sign in to download this file");
-  }
 
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await toApiError(response);
   }
 
   const blob = await response.blob();
@@ -1038,7 +982,7 @@ export type KitModuleNode = {
 export async function fetchKits() {
   const response = await fetch(`${API_URL}/kits`);
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await toApiError(response);
   }
   const data = (await response.json()) as { kits: ResearchKit[] };
   return data.kits;
@@ -1046,7 +990,7 @@ export async function fetchKits() {
 
 export async function fetchKitTree() {
   const response = await fetch(`${API_URL}/kits/tree`);
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await toApiError(response);
   return (await response.json() as { tree: KitModuleNode[] }).tree;
 }
 
@@ -1061,8 +1005,8 @@ export async function createAdminKitModule(input: { title: string; description?:
   formData.append("description", input.description ?? "");
   formData.append("parentId", input.parentId ?? "");
   if (input.image) formData.append("image", input.image);
-  const response = await fetch(`${API_URL}/admin/kit-modules`, { method: "POST", credentials: "include", body: formData });
-  if (!response.ok) throw new Error(await parseError(response));
+  const response = await authFetch(`${API_URL}/admin/kit-modules`, { method: "POST", credentials: "include", body: formData });
+  if (!response.ok) throw await toApiError(response);
   const data = await response.json() as { module: KitModuleNode };
   return data.module;
 }
@@ -1071,8 +1015,8 @@ export async function updateAdminKitModule(id: string, input: Partial<Pick<KitMo
   const formData = new FormData();
   for (const [key, value] of Object.entries(input)) if (key !== "image" && value !== undefined) formData.append(key, value === null ? "" : String(value));
   if (input.image) formData.append("image", input.image);
-  const response = await fetch(`${API_URL}/admin/kit-modules/${id}`, { method: "PATCH", credentials: "include", body: formData });
-  if (!response.ok) throw new Error(await parseError(response));
+  const response = await authFetch(`${API_URL}/admin/kit-modules/${id}`, { method: "PATCH", credentials: "include", body: formData });
+  if (!response.ok) throw await toApiError(response);
   const data = await response.json() as { module: KitModuleNode };
   return data.module;
 }
@@ -1084,7 +1028,7 @@ export async function deleteAdminKitModule(id: string) {
 export async function fetchKit(id: string) {
   const response = await fetch(`${API_URL}/kits/${id}`);
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await toApiError(response);
   }
   const data = (await response.json()) as { kit: ResearchKit };
   return data.kit;
@@ -1123,21 +1067,15 @@ export async function createAdminKit(input: {
   if (input.moduleId) formData.append("moduleId", input.moduleId);
   formData.append("image", input.image);
 
-  const response = await fetch(`${API_URL}/admin/kits`, {
+  const response = await authFetch(`${API_URL}/admin/kits`, {
     method: "POST",
     credentials: "include",
     body: formData,
   });
 
-  if (response.status === 401) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return createAdminKit(input);
-    }
-  }
 
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await toApiError(response);
   }
 
   const data = (await response.json()) as { kit: ResearchKit };
@@ -1191,21 +1129,15 @@ export async function updateAdminKit(
   }
   if (input.moduleId !== undefined) formData.append("moduleId", input.moduleId ?? "");
 
-  const response = await fetch(`${API_URL}/admin/kits/${id}`, {
+  const response = await authFetch(`${API_URL}/admin/kits/${id}`, {
     method: "PATCH",
     credentials: "include",
     body: formData,
   });
 
-  if (response.status === 401) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return updateAdminKit(id, input);
-    }
-  }
 
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await toApiError(response);
   }
 
   const data = (await response.json()) as { kit: ResearchKit };
@@ -1357,6 +1289,12 @@ export type ConsultancyBooking = {
   user?: { id: string; name: string | null; email: string };
   userEmail?: string | null;
   notes?: string | null;
+  cancelledAt?: string | null;
+  cancelledBy?: "USER" | "ADMIN" | null;
+  cancellationReason?: string | null;
+  refundStatus?: "NOT_REQUIRED" | "PENDING" | "PROCESSED" | null;
+  refundedAt?: string | null;
+  canCancel?: boolean;
   consultant: { id: string; name: string; photoUrl: string | null; title: string | null; category: ConsultancyCategory | null };
   category: ConsultancyCategory | null;
   slot: { id: string; date: string; startTime: string; endTime: string; isBooked: boolean };
@@ -1480,7 +1418,8 @@ export async function createPaymentOrder(input: {
   customerPhone?: string;
   shippingAddress?: string;
   docServiceTitle?: string;
-  customAmount?: number;
+  docQuantity?: number;
+  docRate?: number;
   toolPlanId?: string;
 }) {
   return apiFetch<{
@@ -1548,6 +1487,12 @@ export type KitOrder = {
   estimatedDeliveryAt: string | null;
   shippedAt: string | null;
   deliveredAt: string | null;
+  cancelledAt?: string | null;
+  cancelledBy?: "USER" | "ADMIN" | null;
+  cancellationReason?: string | null;
+  refundStatus?: "NOT_REQUIRED" | "PENDING" | "PROCESSED" | null;
+  refundedAt?: string | null;
+  canCancel?: boolean;
   events: KitOrderEvent[];
   user?: { id: string; name: string | null; email: string };
 };
@@ -1602,6 +1547,36 @@ export async function updateAdminKitOrder(
   return data.order;
 }
 
+
+export async function cancelKitOrder(id: string, reason: string) {
+  const data = await apiFetch<{ order: KitOrder }>(`/payments/kits/${id}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+  return data.order;
+}
+
+export async function refundAdminKitOrder(id: string) {
+  const data = await apiFetch<{ order: KitOrder }>(`/admin/orders/${id}/refund`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  return data.order;
+}
+
+export async function cancelMyConsultation(id: string, reason: string) {
+  return apiFetch<{ success: boolean }>(`/consultancy/bookings/${id}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function refundAdminConsultation(id: string) {
+  return apiFetch<{ success: boolean }>(`/admin/consultancy/bookings/${id}/refund`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
 
 export async function verifyCertificate(certificateNumber: string) {
   const response = await fetch(`${API_URL}/certificates/${certificateNumber}`);
@@ -1721,9 +1696,8 @@ export async function createAdminConsultancyConsultant(input: {
   Object.entries(input).forEach(([key, value]) => {
     if (value !== undefined && value !== null) formData.append(key, value instanceof File ? value : String(value));
   });
-  const response = await fetch(`${API_URL}/admin/consultancy/consultants`, { method: 'POST', credentials: 'include', body: formData });
-  if (response.status === 401 && await refreshAccessToken()) return createAdminConsultancyConsultant(input);
-  if (!response.ok) throw new Error(await parseError(response));
+  const response = await authFetch(`${API_URL}/admin/consultancy/consultants`, { method: 'POST', credentials: 'include', body: formData });
+  if (!response.ok) throw await toApiError(response);
   const data = (await response.json()) as { consultant: ConsultancyConsultant };
   return data.consultant;
 }
@@ -1733,9 +1707,8 @@ export async function updateAdminConsultancyConsultant(id: string, input: Partia
   Object.entries(input).forEach(([key, value]) => {
     if (value !== undefined && value !== null) formData.append(key, value instanceof File ? value : String(value));
   });
-  const response = await fetch(`${API_URL}/admin/consultancy/consultants/${id}`, { method: 'PATCH', credentials: 'include', body: formData });
-  if (response.status === 401 && await refreshAccessToken()) return updateAdminConsultancyConsultant(id, input);
-  if (!response.ok) throw new Error(await parseError(response));
+  const response = await authFetch(`${API_URL}/admin/consultancy/consultants/${id}`, { method: 'PATCH', credentials: 'include', body: formData });
+  if (!response.ok) throw await toApiError(response);
   const data = (await response.json()) as { consultant: ConsultancyConsultant };
   return data.consultant;
 }
@@ -1761,10 +1734,10 @@ export async function fetchAdminConsultancyBookings() {
   return data.bookings;
 }
 
-export async function updateAdminConsultancyBooking(id: string, status: string) {
+export async function updateAdminConsultancyBooking(id: string, status: string, reason?: string) {
   const data = await apiFetch<{ booking: ConsultancyBooking }>(`/admin/consultancy/bookings/${id}`, {
     method: 'PATCH',
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ status, reason }),
   });
   return data.booking;
 }
@@ -1780,23 +1753,23 @@ export async function fetchAdminCourse(id: string) {
 }
 
 export async function createAdminCourse(input: FormData) {
-  const response = await fetch(`${API_URL}/admin/courses`, {
+  const response = await authFetch(`${API_URL}/admin/courses`, {
     method: "POST",
     credentials: "include",
     body: input,
   });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await toApiError(response);
   const data = (await response.json()) as { course: Course };
   return data.course;
 }
 
 export async function updateAdminCourse(id: string, input: FormData) {
-  const response = await fetch(`${API_URL}/admin/courses/${id}`, {
+  const response = await authFetch(`${API_URL}/admin/courses/${id}`, {
     method: "PATCH",
     credentials: "include",
     body: input,
   });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await toApiError(response);
   const data = (await response.json()) as { course: Course };
   return data.course;
 }
@@ -1806,17 +1779,8 @@ export async function deleteAdminCourse(id: string) {
 }
 
 export async function createAdminModule(courseId: string, input: FormData) {
-  const response = await fetch(`${UPLOAD_API_URL}/admin/courses/${courseId}/modules`, {
-    method: "POST",
-    credentials: "include",
-    headers: getUploadHeaders(),
-    body: input,
-  });
-  if (response.status === 401) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) return createAdminModule(courseId, input);
-  }
-  if (!response.ok) throw new Error(await parseError(response));
+  const response = await uploadServerFetch(`/admin/courses/${courseId}/modules`, { method: "POST", body: input });
+  if (!response.ok) throw await toApiError(response);
   const data = (await response.json()) as { module: CourseModule };
   return data.module;
 }
@@ -1831,15 +1795,8 @@ export type VideoUploadSignature = {
 };
 
 export async function getAdminVideoUploadSignature(courseId: string) {
-  const response = await fetch(
-    `${UPLOAD_API_URL}/admin/courses/${courseId}/video-upload-signature`,
-    { method: "POST", credentials: "include", headers: getUploadHeaders() }
-  );
-  if (response.status === 401) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) return getAdminVideoUploadSignature(courseId);
-  }
-  if (!response.ok) throw new Error(await parseError(response));
+  const response = await uploadServerFetch(`/admin/courses/${courseId}/video-upload-signature`, { method: "POST" });
+  if (!response.ok) throw await toApiError(response);
   return (await response.json()) as VideoUploadSignature;
 }
 
@@ -1886,23 +1843,9 @@ export async function updateAdminModule(
   moduleId: string,
   input: FormData
 ) {
-  const response = await fetch(
-    `${UPLOAD_API_URL}/admin/courses/${courseId}/modules/${moduleId}`,
-    { method: "PATCH", credentials: "include", headers: getUploadHeaders(), body: input }
-  );
-  if (response.status === 401) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) return updateAdminModule(courseId, moduleId, input);
-  }
-  if (!response.ok) throw new Error(await parseError(response));
+  const response = await uploadServerFetch(`/admin/courses/${courseId}/modules/${moduleId}`, { method: "PATCH", body: input });
+  if (!response.ok) throw await toApiError(response);
   return (await response.json()) as { module: CourseModule };
-}
-
-function getUploadHeaders() {
-  const headers = new Headers();
-  const accessToken = getAccessToken();
-  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
-  return headers;
 }
 
 export async function deleteAdminModule(courseId: string, moduleId: string) {
@@ -1926,15 +1869,8 @@ export async function importQuizFromExcel(
 ): Promise<{ imported: number; warnings: string[]; message: string }> {
   const form = new FormData();
   form.append("file", file);
-  const response = await fetch(
-    `${UPLOAD_API_URL}/admin/courses/${courseId}/modules/${moduleId}/quiz-import`,
-    { method: "POST", credentials: "include", headers: getUploadHeaders(), body: form }
-  );
-  if (response.status === 401) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) return importQuizFromExcel(courseId, moduleId, file);
-  }
-  if (!response.ok) throw new Error(await parseError(response));
+  const response = await uploadServerFetch(`/admin/courses/${courseId}/modules/${moduleId}/quiz-import`, { method: "POST", body: form });
+  if (!response.ok) throw await toApiError(response);
   return response.json() as Promise<{ imported: number; warnings: string[]; message: string }>;
 }
 
@@ -2711,14 +2647,8 @@ export async function uploadNotebookImage(file: File, labId?: string): Promise<{
   formData.append("image", file);
   const query = labId ? `?labId=${labId}` : "";
 
-  const { getAccessToken } = await import("@/lib/auth-storage");
-  const token = getAccessToken();
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
-
-  const res = await fetch(`${API_URL}/logbook/notebook/image${query}`, {
+  const res = await authFetch(`${API_URL}/logbook/notebook/image${query}`, {
     method: "POST",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    credentials: "include",
     body: formData,
   });
   if (!res.ok) {
@@ -3424,29 +3354,19 @@ export async function updateAdminLmsSettings(input: Partial<LmsSettings>) {
 }
 
 export async function uploadAdminLmsBannerImage(
-  file: File,
-  retry = true
+  file: File
 ): Promise<{ url: string; settings: LmsSettings; message: string }> {
   const formData = new FormData();
   formData.append("file", file);
 
-  const accessToken = getAccessToken();
-  const response = await fetch(`${API_URL}/admin/lms/banner-image`, {
+  const response = await authFetch(`${API_URL}/admin/lms/banner-image`, {
     method: "POST",
-    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-    credentials: "include",
     body: formData,
   });
 
-  if (response.status === 401 && retry) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      return uploadAdminLmsBannerImage(file, false);
-    }
-  }
 
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await toApiError(response);
   }
 
   return response.json() as Promise<{ url: string; settings: LmsSettings; message: string }>;

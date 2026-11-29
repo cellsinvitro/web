@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile, unlink, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { storagePath } from "./storage-path.js";
+import { assertSafeUpload, IMAGE_UPLOAD_TYPES } from "./file-check.js";
 import {
   deleteCloudinaryImage,
   isCloudinaryConfigured,
@@ -126,16 +128,16 @@ async function ensureUploadDir() {
 
 export async function saveLocalCourseFile(storageKey: string, data: Buffer) {
   await ensureUploadDir();
-  await writeFile(path.join(COURSE_UPLOAD_DIR, storageKey), data);
+  await writeFile(storagePath(COURSE_UPLOAD_DIR, storageKey), data);
 }
 
 export async function readLocalCourseFile(storageKey: string) {
-  return readFile(path.join(COURSE_UPLOAD_DIR, storageKey));
+  return readFile(storagePath(COURSE_UPLOAD_DIR, storageKey));
 }
 
 export async function deleteLocalCourseFile(storageKey: string) {
   try {
-    await unlink(path.join(COURSE_UPLOAD_DIR, storageKey));
+    await unlink(storagePath(COURSE_UPLOAD_DIR, storageKey));
   } catch {
     // ignore missing files
   }
@@ -215,6 +217,7 @@ export async function storeCourseContentFile(
   data: Buffer,
   contentType: string
 ) {
+  await assertSafeUpload(data, [mimeType]);
   if (contentType === "VIDEO") {
     const result = await uploadVideoToCloudinary(data);
     return {
@@ -238,13 +241,14 @@ export async function storeCourseContentFile(
     };
   }
 
-  const extension = getFileExtension(fileName, mimeType);
+  const extension = getFileExtension("", mimeType);
   const storageKey = `${randomUUID()}${extension}`;
   await saveLocalCourseFile(storageKey, data);
   return { storageKey, fileName, mimeType, fileSize: data.length };
 }
 
 export async function storeCourseThumbnail(fileName: string, mimeType: string, data: Buffer) {
+  await assertSafeUpload(data, IMAGE_UPLOAD_TYPES);
   if (!isCloudinaryConfigured()) {
     throw new Error("Thumbnail uploads require Cloudinary");
   }

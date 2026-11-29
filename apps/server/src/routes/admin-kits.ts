@@ -92,6 +92,7 @@ adminKitsRoutes.post("/", async (c) => {
     const fileBuffer = Buffer.from(await image.arrayBuffer());
     imageStorageKey = await storeKitImage(image.name, image.type, fileBuffer);
   } catch (error) {
+    if (error instanceof HTTPException) throw error;
     const message =
       error instanceof Error ? error.message : "Failed to store kit image";
     throw new HTTPException(500, { message });
@@ -191,6 +192,7 @@ adminKitsRoutes.patch("/:id", async (c) => {
       storedImageKey = await storeKitImage(image.name, image.type, fileBuffer);
       nextImageStorageKey = storedImageKey;
     } catch (error) {
+      if (error instanceof HTTPException) throw error;
       const message =
         error instanceof Error ? error.message : "Failed to store kit image";
       throw new HTTPException(500, { message });

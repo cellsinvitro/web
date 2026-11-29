@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import AdminGuard from "@/components/AdminGuard";
 import AdminSidebar from "@/components/AdminSidebar";
+import AdminMobileNav from "@/components/AdminMobileNav";
 
 export const metadata: Metadata = {
   title: "Admin | CellsInVitro",
@@ -19,7 +20,10 @@ export default function AdminLayout({
           <div className="hidden shrink-0 md:block">
             <AdminSidebar />
           </div>
-          <main className="min-w-0 flex-1">{children}</main>
+          <main className="min-w-0 flex-1">
+            <AdminMobileNav />
+            {children}
+          </main>
         </div>
       </div>
     </AdminGuard>

@@ -3,6 +3,7 @@ import Image from "next/image";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import BioChemChatbot from "@/components/BioChemChatbot";
+import ServicePoster from "@/components/posters/ServicePoster";
 
 export const metadata: Metadata = {
   title: "CellsInVitro AI Chatbot | CellsInVitro",
@@ -77,6 +78,8 @@ export default function ChatbotPage() {
             Your specialized AI tutor exclusively focused on Biology. Ask questions about cellular mechanisms, genetics, biochemistry, microbiology, or lab calculations.
           </p>
         </div>
+
+        <ServicePoster posterKey="chatbot" className="mb-12" />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Info Sidebar */}

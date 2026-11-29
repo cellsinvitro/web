@@ -8,6 +8,7 @@ import ToolsSubscriptionPanel from "@/components/tools/ToolsSubscriptionPanel";
 import ToolUsageBar from "@/components/tools/ToolUsageBar";
 import { fetchToolsStatus, type ToolsStatusResponse } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import ServicePoster from "@/components/posters/ServicePoster";
 
 export default function ToolsPage() {
   const { user } = useAuth();
@@ -118,6 +119,8 @@ export default function ToolsPage() {
               Practical scientific calculators for cell culture, assay analysis, and laboratory workflows.
             </p>
           </div>
+
+          <ServicePoster posterKey="tools" className="mt-8" />
 
           {/* User Allowance & Quota Status Bar */}
           <div className="mt-6 max-w-7xl">

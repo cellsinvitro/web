@@ -340,17 +340,16 @@ export default function BoxViewModal({
         </div>
 
         {/* Modal Body: Two Column Layout on Desktop */}
-        <div className="grid flex-1 grid-cols-1 gap-6 overflow-y-auto p-6 lg:grid-cols-12">
+        <div className="grid flex-1 grid-cols-1 gap-6 overflow-y-auto p-3 sm:p-6 lg:grid-cols-12">
           {/* Left Column: Interactive Grid (7 Cols) */}
-          <div className="lg:col-span-7 flex flex-col items-center">
-            <div className="relative rounded-2xl border-2 border-slate-300 bg-slate-100 p-3 shadow-inner">
+          <div className="lg:col-span-7 flex min-w-0 flex-col items-center">
+            <div
+              className="relative w-full rounded-2xl border-2 border-slate-300 bg-slate-100 p-1.5 shadow-inner sm:p-3"
+              style={{ maxWidth: (dimension === 5 ? 320 : dimension === 9 ? 380 : 410) + 28 }}
+            >
               <div
-                className="grid gap-1 sm:gap-1.5"
-                style={{
-                  gridTemplateColumns: `repeat(${dimension}, minmax(0, 1fr))`,
-                  width: dimension === 5 ? 320 : dimension === 9 ? 380 : 410,
-                  maxWidth: "100%",
-                }}
+                className="grid gap-0.5 sm:gap-1.5"
+                style={{ gridTemplateColumns: `repeat(${dimension}, minmax(0, 1fr))` }}
               >
                 {cells.map((cell) => {
                   const isSelected = selectedCellIndices.includes(cell.boxIndex);

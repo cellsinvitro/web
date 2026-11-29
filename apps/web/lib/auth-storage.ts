@@ -27,20 +27,13 @@ export type AuthUser = {
 export type AuthResponse = {
   user: AuthUser;
   expiresIn: number;
-  accessToken?: string;
 };
 
-const ACCESS_TOKEN_KEY = "civ_access_token";
-
-export function getAccessToken() {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(ACCESS_TOKEN_KEY);
-}
-
-export function setAccessToken(token: string) {
-  if (typeof window !== "undefined") window.localStorage.setItem(ACCESS_TOKEN_KEY, token);
-}
-
-export function clearAccessToken() {
-  if (typeof window !== "undefined") window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+/** Remove the token that earlier versions kept where scripts could read it. */
+export function clearLegacyToken() {
+  try {
+    window.localStorage.removeItem("civ_access_token");
+  } catch {
+    // Storage is unavailable, so there is nothing to remove.
+  }
 }

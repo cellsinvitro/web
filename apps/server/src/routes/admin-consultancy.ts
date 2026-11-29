@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { deleteStoredStudyMaterial, isImageMimeType, storeStudyMaterialFile } from "../lib/study-materials.js";
 import { requireAdmin } from "../middleware/admin.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
+import { cancelConsultation, normalizeReason } from "../lib/cancellation.js";
 
 export const adminConsultancyRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -223,7 +224,7 @@ adminConsultancyRoutes.delete("/consultancy/slots/:id", async (c) => {
 
 adminConsultancyRoutes.get("/consultancy/bookings", async (c) => {
   const bookings = await prisma.consultancyBooking.findMany({
-    where: { status: { in: ["CONFIRMED", "COMPLETED"] } },
+    where: { status: { in: ["CONFIRMED", "COMPLETED", "CANCELLED"] } },
     include: {
       user: { select: { id: true, name: true, email: true } },
       consultant: { include: { category: true } },
@@ -238,19 +239,37 @@ adminConsultancyRoutes.get("/consultancy/bookings", async (c) => {
 
 adminConsultancyRoutes.patch("/consultancy/bookings/:id", async (c) => {
   const id = c.req.param("id");
-  const body = await c.req.json<{ status?: string }>();
+  const body = await c.req.json<{ status?: string; reason?: string }>();
   const status = body.status;
-  if (!status) throw new HTTPException(400, { message: "Status is required" });
-
-  const booking = await prisma.consultancyBooking.update({
-    where: { id },
-    data: { status: status as any },
-    include: { slot: true },
-  });
-
-  if (status === "CANCELLED" && !booking.slot.isBooked) {
-    await prisma.consultantSlot.update({ where: { id: booking.slotId }, data: { isBooked: false } });
+  if (status !== "CONFIRMED" && status !== "COMPLETED" && status !== "CANCELLED") {
+    throw new HTTPException(400, { message: "Status must be CONFIRMED, COMPLETED or CANCELLED" });
   }
 
+  if (status === "CANCELLED") {
+    await cancelConsultation({ bookingId: id, by: "ADMIN", reason: normalizeReason(body.reason) });
+  } else {
+    const changed = await prisma.consultancyBooking.updateMany({
+      where: { id, status: { in: ["CONFIRMED", "COMPLETED"] } },
+      data: { status },
+    });
+    if (changed.count !== 1) {
+      throw new HTTPException(409, { message: "Only confirmed or completed bookings can be updated" });
+    }
+  }
+
+  const booking = await prisma.consultancyBooking.findUniqueOrThrow({ where: { id }, include: { slot: true } });
   return c.json({ booking });
+});
+
+// Records that the money was returned (the refund itself is issued in Razorpay).
+adminConsultancyRoutes.post("/consultancy/bookings/:id/refund", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { note?: string };
+  const claimed = await prisma.consultancyBooking.updateMany({
+    where: { id: c.req.param("id"), refundStatus: "PENDING" },
+    data: { refundStatus: "PROCESSED", refundedAt: new Date(), refundNote: normalizeReason(body.note) },
+  });
+  if (claimed.count !== 1) {
+    throw new HTTPException(409, { message: "No refund is pending for this booking" });
+  }
+  return c.json({ success: true });
 });

@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Suspense } from "react";
+import { connection } from "next/server";
 import localFont from "next/font/local";
 import { AuthProvider } from "@/context/AuthContext";
 import { ConfirmProvider } from "@/context/ConfirmContext";
 import BioChemChatbot from "@/components/BioChemChatbot";
 import NavigationLoader from "@/components/NavigationLoader";
+import ActivityTracker from "@/components/ActivityTracker";
 import "./globals.css";
 
 const geistSans = localFont({
@@ -30,11 +32,14 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: ReactNode;
 }>) {
+  // Render for each request so scripts can carry the security policy's nonce.
+  await connection();
+
   return (
     <html lang="en">
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
@@ -45,6 +50,7 @@ export default function RootLayout({
             </Suspense>
             {children}
             <BioChemChatbot />
+            <ActivityTracker />
           </ConfirmProvider>
         </AuthProvider>
       </body>

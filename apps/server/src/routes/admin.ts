@@ -5,6 +5,8 @@ import { prisma } from "../lib/prisma.js";
 import { publicUserSelect, toPublicUser } from "../lib/user.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
 import { requireAdmin } from "../middleware/admin.js";
+import { revokeUserSessions } from "../lib/session.js";
+import { recordSecurityEvent } from "../lib/security-events.js";
 
 type UpdateUserBody = {
   role?: "USER" | "ADMIN";
@@ -352,11 +354,52 @@ adminRoutes.patch("/users/:id", async (c) => {
 
   const updated = await prisma.user.update({
     where: { id: userId },
-    data: { role: body.role },
+    data: {
+      role: body.role,
+      // Removing admin rights also removes the admin's second factor.
+      ...(body.role === "USER" ? { totpSecret: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: [] } : {}),
+    },
     select: publicUserSelect,
   });
 
+  if (target.role !== body.role) {
+    // They sign in again with exactly the new rights.
+    await revokeUserSessions(userId);
+    recordSecurityEvent(c, {
+      type: body.role === "ADMIN" ? "ADMIN_GRANTED" : "ADMIN_REMOVED",
+      severity: "HIGH",
+      message: `${currentUser.email} ${body.role === "ADMIN" ? "gave administrator rights to" : "removed administrator rights from"} ${target.email}.`,
+      userId,
+      email: target.email,
+    });
+  }
+
   return c.json({ user: toPublicUser(updated) });
+});
+
+// For an administrator who lost their authenticator. Not usable on yourself.
+adminRoutes.post("/users/:id/mfa/reset", async (c) => {
+  const userId = c.req.param("id");
+  const currentUser = c.get("user");
+  if (userId === currentUser.sub) {
+    throw new HTTPException(400, { message: "Another administrator must reset your two-factor sign-in" });
+  }
+  const target = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+  if (!target) throw new HTTPException(404, { message: "User not found" });
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: { totpSecret: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: [] },
+  });
+  await revokeUserSessions(userId);
+  recordSecurityEvent(c, {
+    type: "MFA_RESET",
+    severity: "HIGH",
+    message: `${currentUser.email} reset two-factor sign-in for ${target.email}.`,
+    userId,
+    email: target.email,
+  });
+  return c.json({ success: true });
 });
 
 adminRoutes.delete("/users/:id", async (c) => {

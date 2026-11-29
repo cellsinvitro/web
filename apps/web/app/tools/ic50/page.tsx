@@ -3,6 +3,7 @@ import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import IC50Calculator from "@/components/IC50Calculator";
+import ServicePoster from "@/components/posters/ServicePoster";
 
 export const metadata: Metadata = {
   title: "IC50 Calculator | CellsInVitro",
@@ -35,6 +36,8 @@ export default function IC50Page() {
             </svg>
             All tools
           </Link>
+
+          <ServicePoster posterKey="tool-ic50" className="mt-6" />
 
           <div className="mt-7 max-w-xl">
             <p className="text-[11px] font-semibold uppercase tracking-[0.25em] text-slate-400">

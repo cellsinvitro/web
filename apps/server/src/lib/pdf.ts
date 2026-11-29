@@ -128,7 +128,7 @@ export function generateKitOrderInvoicePdf(order: KitOrderInvoiceData): Promise<
       doc.moveTo(40, footerTop).lineTo(555, footerTop).strokeColor(borderColor).lineWidth(1).stroke();
 
       doc.fontSize(9).font("Helvetica-Bold").fillColor(primaryColor).text("Thank you for your order!", 40, footerTop + 15);
-      doc.fontSize(8).font("Helvetica").fillColor(textMuted).text("If you have any questions regarding your kit delivery or research materials, please reach out to cellsinvitro.w@gmail.com.", 40, footerTop + 28, { width: 515 });
+      doc.fontSize(8).font("Helvetica").fillColor(textMuted).text("If you have any questions regarding your kit delivery or research materials, please reach out to info@cellsinvitro.com.", 40, footerTop + 28, { width: 515 });
 
       doc.fontSize(8).font("Helvetica").fillColor("#94A3B8").text("This is a computer-generated invoice and requires no signature.", 40, footerTop + 50, { align: "center", width: 515 });
 

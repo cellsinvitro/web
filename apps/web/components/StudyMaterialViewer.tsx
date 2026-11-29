@@ -269,7 +269,8 @@ export default function StudyMaterialViewer({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={viewUrl}
-              alt={title}
+              alt={isProtected ? `${title} (locked preview)` : title}
+              onError={(e) => { e.currentTarget.style.minHeight = "16rem"; e.currentTarget.removeAttribute("src"); }}
               draggable={!isProtected}
               onContextMenu={(e) => isProtected && e.preventDefault()}
               className="mx-auto max-h-[75vh] w-full object-contain"

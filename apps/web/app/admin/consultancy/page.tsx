@@ -8,12 +8,14 @@ import {
   deleteAdminConsultancySlot,
   fetchAdminConsultancyBookings,
   fetchAdminConsultancyConsultants,
+  refundAdminConsultation,
   updateAdminConsultancyBooking,
   updateAdminConsultancyConsultant,
   type ConsultancyBooking,
   type ConsultancyConsultant,
 } from "@/lib/api";
 import { AdminSpinner } from "@/components/AdminLoader";
+import { useConfirm } from "@/context/ConfirmContext";
 
 const inputClass = "rounded-xl border border-slate-200 px-3 py-2 text-sm";
 
@@ -44,6 +46,7 @@ export default function AdminConsultancyPage() {
   const [editImage, setEditImage] = useState<File | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [slotForm, setSlotForm] = useState({ consultantId: "", date: "", startTime: "", endTime: "" });
+  const confirm = useConfirm();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -77,6 +80,16 @@ export default function AdminConsultancyPage() {
 
   const run = async (action: () => Promise<unknown>) => {
     try { await action(); await load(); } catch (err) { setError(err instanceof Error ? err.message : "Action failed"); }
+  };
+
+  const changeBookingStatus = async (booking: ConsultancyBooking, status: string) => {
+    if (status === "CANCELLED" && !(await confirm({ title: "Cancel this booking?", message: "The slot is released, a refund is marked as due and the customer is emailed. This cannot be undone.", confirmLabel: "Cancel booking", cancelLabel: "Keep booking", variant: "danger" }))) return;
+    await run(() => updateAdminConsultancyBooking(booking.id, status));
+  };
+
+  const markRefunded = async (booking: ConsultancyBooking) => {
+    if (!(await confirm({ title: "Mark as refunded?", message: "Issue the refund in your Razorpay dashboard first. This only records that the money has been returned.", confirmLabel: "Mark refunded" }))) return;
+    await run(() => refundAdminConsultation(booking.id));
   };
 
   const addConsultant = async (event: React.FormEvent) => {
@@ -207,10 +220,10 @@ export default function AdminConsultancyPage() {
 
       <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="text-lg font-semibold text-slate-950">Bookings</h2>
-        <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[920px] text-left text-sm"><thead className="border-b border-slate-100 bg-slate-50/80 text-xs uppercase tracking-wider text-slate-400"><tr><th className="px-3 py-3">Customer</th><th className="px-3 py-3">Consultant</th><th className="px-3 py-3">Schedule</th><th className="px-3 py-3">Payment</th><th className="px-3 py-3">Notes</th><th className="px-3 py-3">Status</th></tr></thead><tbody>{bookings.map((booking) => <tr key={booking.id} className="border-b border-slate-50"><td className="px-3 py-3">{booking.user?.name || booking.user?.email || booking.userEmail || "Unknown customer"}</td><td className="px-3 py-3 font-medium">{booking.consultant.name}</td><td className="px-3 py-3 text-slate-500">{new Date(booking.date).toLocaleDateString("en-IN")} · {booking.startTime}</td><td className="px-3 py-3">₹{booking.amount} · {booking.providerPaymentId ? "Paid" : "Pending"}</td><td className="max-w-xs px-3 py-3 text-xs leading-5 text-slate-600 whitespace-pre-wrap">{booking.notes || <span className="italic text-slate-400">No notes provided</span>}</td><td className="px-3 py-3"><select value={booking.status} onChange={(e) => run(() => updateAdminConsultancyBooking(booking.id, e.target.value))} className="rounded-lg border border-slate-200 px-2 py-1 text-xs"><option>PENDING</option><option>CONFIRMED</option><option>COMPLETED</option><option>CANCELLED</option><option>FAILED</option></select></td></tr>)}</tbody></table>{bookings.length === 0 ? <p className="py-8 text-center text-sm text-slate-500">No consultancy bookings yet.</p> : null}</div>
+        <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[920px] text-left text-sm"><thead className="border-b border-slate-100 bg-slate-50/80 text-xs uppercase tracking-wider text-slate-400"><tr><th className="px-3 py-3">Customer</th><th className="px-3 py-3">Consultant</th><th className="px-3 py-3">Schedule</th><th className="px-3 py-3">Payment</th><th className="px-3 py-3">Notes</th><th className="px-3 py-3">Status</th></tr></thead><tbody>{bookings.map((booking) => <tr key={booking.id} className="border-b border-slate-50"><td className="px-3 py-3">{booking.user?.name || booking.user?.email || booking.userEmail || "Unknown customer"}</td><td className="px-3 py-3 font-medium">{booking.consultant.name}</td><td className="px-3 py-3 text-slate-500">{new Date(booking.date).toLocaleDateString("en-IN")} · {booking.startTime}</td><td className="px-3 py-3">₹{(booking.amount / 100).toLocaleString("en-IN")} · {booking.providerPaymentId ? "Paid" : "Pending"}</td><td className="max-w-xs px-3 py-3 text-xs leading-5 text-slate-600 whitespace-pre-wrap">{booking.notes || <span className="italic text-slate-400">No notes provided</span>}</td><td className="px-3 py-3">{booking.status === "CANCELLED" ? <div className="text-xs"><p className="font-semibold text-red-700">Cancelled{booking.cancelledBy === "USER" ? " by customer" : ""}</p>{booking.cancellationReason ? <p className="max-w-40 wrap-break-word text-slate-500">{booking.cancellationReason}</p> : null}{booking.refundStatus === "PENDING" ? <button type="button" onClick={() => void markRefunded(booking)} className="mt-1 rounded-lg bg-amber-900 px-2 py-1 font-semibold text-white">Mark refunded</button> : null}{booking.refundStatus === "PROCESSED" ? <p className="text-emerald-700">Refunded</p> : null}</div> : <select value={booking.status} onChange={(e) => void changeBookingStatus(booking, e.target.value)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs"><option>CONFIRMED</option><option>COMPLETED</option><option value="CANCELLED">CANCEL…</option></select>}</td></tr>)}</tbody></table>{bookings.length === 0 ? <p className="py-8 text-center text-sm text-slate-500">No consultancy bookings yet.</p> : null}</div>
       </section>
 
-      <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-lg font-semibold text-slate-950">Consultants</h2><div className="mt-4 space-y-2">{consultants.map((consultant) => <div key={consultant.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3"><div><p className="font-medium text-slate-950">{consultant.name}</p><p className="text-xs text-slate-500">₹{consultant.hourlyRate}/hr · {consultant.available ? "Available" : "Unavailable"}</p></div><div className="flex gap-3"><button type="button" onClick={() => openEdit(consultant)} className="text-xs font-medium text-slate-700 hover:underline">Edit</button><button type="button" onClick={() => run(() => deleteAdminConsultancyConsultant(consultant.id))} className="text-xs text-red-600 hover:underline">Delete</button></div></div>)}</div></section>
+      <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-lg font-semibold text-slate-950">Consultants</h2><div className="mt-4 space-y-2">{consultants.map((consultant) => <div key={consultant.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3"><div><p className="font-medium text-slate-950">{consultant.name}</p><p className="text-xs text-slate-500">₹{(consultant.hourlyRate / 100).toLocaleString("en-IN")}/hr · {consultant.available ? "Available" : "Unavailable"}</p></div><div className="flex gap-3"><button type="button" onClick={() => openEdit(consultant)} className="text-xs font-medium text-slate-700 hover:underline">Edit</button><button type="button" onClick={() => run(() => deleteAdminConsultancyConsultant(consultant.id))} className="text-xs text-red-600 hover:underline">Delete</button></div></div>)}</div></section>
 
       {editingConsultant && editForm ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="edit-consultant-title">

@@ -49,6 +49,7 @@ import { AccessRightsPage } from "./AccessRightsPage";
 import { useAuth } from "@/context/AuthContext";
 import { useLabWorkspace, LabWorkspaceProvider } from "@/context/LabWorkspaceContext";
 import { isAdmin as checkIsAdmin } from "@/lib/admin";
+import { htmlToText } from "@/lib/sanitize-html";
 
 // Helpers for Notebook
 function getTodayString() {
@@ -64,14 +65,7 @@ function getThirtyDaysAgoString() {
 function blocksToPlainText(blocks: NotebookBlock[]): string {
   return blocks
     .filter((b) => b.type === "text")
-    .map((b) => {
-      const div = typeof document !== "undefined" ? document.createElement("div") : null;
-      if (div) {
-        div.innerHTML = (b as { content: string }).content;
-        return div.innerText;
-      }
-      return (b as { content: string }).content.replace(/<[^>]+>/g, " ");
-    })
+    .map((b) => htmlToText((b as { content: string }).content))
     .join("\n");
 }
 
@@ -834,7 +828,7 @@ function CryoLabLogbookContent() {
                   <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                       <div>
-                        <div className="flex items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
                           <span className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">
                             {selectedInst.code}
                           </span>
@@ -1076,8 +1070,8 @@ function CryoLabLogbookContent() {
                   {instruments.map((inst) => (
                     <div key={inst.id} className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs transition-all hover:shadow-md">
                       <div>
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0">
                             <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
                               {inst.code}
                             </span>
@@ -1359,7 +1353,7 @@ function CryoLabLogbookContent() {
               No booking or usage records found for the selected filter range.
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
                   <tr>
@@ -1397,7 +1391,7 @@ function CryoLabLogbookContent() {
       {subTab === "activity" && (
         <div className="mt-6 space-y-6">
           <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <label className="text-xs font-semibold text-slate-700">Filter Instrument:</label>
               <select
                 value={actInstrumentId}
@@ -1561,7 +1555,7 @@ function CryoLabLogbookContent() {
                 No team members listed in this workspace.
               </div>
             ) : (
-              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
                     <tr>
@@ -1606,7 +1600,7 @@ function CryoLabLogbookContent() {
                 No pending invitations.
               </div>
             ) : (
-              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
                     <tr>

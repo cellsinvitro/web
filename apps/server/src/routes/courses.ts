@@ -23,8 +23,11 @@ import {
 } from "../lib/courses.js";
 import { sendCertificateEmail } from "../lib/email.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
+import { rateLimit } from "../lib/rate-limit.js";
 
 const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || "http://localhost:3001";
+
+const QUIZ_ATTEMPTS_PER_DAY = 5;
 
 export const coursesRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -341,7 +344,17 @@ coursesRoutes.post("/my/:courseId/modules/:moduleId/progress", requireAuth, asyn
   });
   if (!module) throw new HTTPException(404, { message: "Module not found" });
 
-  const watchProgress = Math.min(1, Math.max(0, body.watchProgress ?? 0));
+  let watchProgress = Math.min(1, Math.max(0, Number(body.watchProgress) || 0));
+  if (module.contentType === "VIDEO" && module.durationMinutes && module.durationMinutes > 0) {
+    // Progress cannot outrun the clock (allowing up to double speed).
+    const started = await prisma.moduleProgress.findUnique({
+      where: { userId_moduleId: { userId, moduleId } },
+      select: { startedAt: true },
+    });
+    const elapsedSeconds = started ? (Date.now() - started.startedAt.getTime()) / 1000 : 0;
+    const possible = ((elapsedSeconds + 30) * 2) / (module.durationMinutes * 60);
+    watchProgress = Math.min(watchProgress, possible);
+  }
   const threshold = module.videoWatchThreshold;
   const isComplete =
     module.contentType !== "VIDEO" || watchProgress >= threshold;
@@ -380,6 +393,12 @@ coursesRoutes.post("/my/:courseId/modules/:moduleId/quiz", requireAuth, async (c
     where: { id: moduleId, courseId, contentType: "QUIZ" },
   });
   if (!module) throw new HTTPException(404, { message: "Quiz not found" });
+  await rateLimit(
+    `quiz:${userId}:${moduleId}`,
+    QUIZ_ATTEMPTS_PER_DAY,
+    24 * 60 * 60 * 1000,
+    `You have used all ${QUIZ_ATTEMPTS_PER_DAY} attempts for this quiz today.`
+  );
 
   const course = await prisma.course.findUnique({ where: { id: courseId } });
   if (!course) throw new HTTPException(404, { message: "Course not found" });
@@ -392,7 +411,14 @@ coursesRoutes.post("/my/:courseId/modules/:moduleId/quiz", requireAuth, async (c
     answeredIds.size > 0
       ? allQuestions.filter((q) => answeredIds.has(q.id))
       : allQuestions;
-  const { score, correct, total } = scoreQuiz(servedQuestions, answers ?? {});
+  const graded = scoreQuiz(servedQuestions, answers ?? {});
+  // Answering only some of the questions must not raise the percentage.
+  const expectedCount = module.questionsPerAttempt
+    ? Math.min(module.questionsPerAttempt, allQuestions.length)
+    : allQuestions.length;
+  const total = Math.max(graded.total, expectedCount);
+  const correct = graded.correct;
+  const score = total > 0 ? (correct / total) * 100 : 0;
   const passed = score >= course.passingPercentage;
 
   await prisma.moduleProgress.upsert({
@@ -496,8 +522,14 @@ coursesRoutes.get("/:id", async (c) => {
     include: courseInclude,
   });
   if (!course) throw new HTTPException(404, { message: "Course not found" });
+  // Anyone can see the syllabus; lesson text, assignments and quiz questions are
+  // only served to enrolled learners.
+  const syllabus = {
+    ...course,
+    modules: course.modules.map((module) => ({ ...module, contentJson: null })),
+  };
   return c.json({
-    course: toPublicCourse(course, { includeModules: true }),
+    course: toPublicCourse(syllabus, { includeModules: true }),
   });
 });
 

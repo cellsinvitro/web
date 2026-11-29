@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
+import { effectiveRole } from "../lib/request-context.js";
+import { requireLabSection } from "../lib/entitlements.js";
 import crypto from "node:crypto";
 import { sendLogbookInviteEmail } from "../lib/email.js";
 
@@ -12,6 +14,27 @@ export const logbookRoutes = new Hono<{ Variables: AuthVariables }>();
 // All logbook endpoints require authentication
 logbookRoutes.use("*", requireAuth);
 
+/**
+ * Logbook features need the module. Lab, team and invitation management stay
+ * available so that access can be arranged before buying.
+ */
+const LOGBOOK_FEATURES = /^\/logbook\/(instruments|bookings|activities|reports|notebook|labs\/[^/]+\/attendance)(\/|$)/;
+
+logbookRoutes.use("*", async (c, next) => {
+  const path = c.req.path;
+  if (LOGBOOK_FEATURES.test(path) && !path.startsWith("/logbook/notebook/admin")) {
+    const userId = c.get("user").sub;
+    const labId =
+      /^\/logbook\/labs\/([^/]+)\//.exec(path)?.[1] ||
+      c.req.query("labId") ||
+      (await ensureUserLabWorkspace(userId)).id;
+    // Membership is checked first, so outsiders learn nothing about the lab.
+    await resolveLabAndPermissions(userId, labId);
+    await requireLabSection(labId, userId, "lms_logbook");
+  }
+  await next();
+});
+
 // Helper: Fetch user record
 async function getUserWithRole(userId: string) {
   const user = await prisma.user.findUnique({
@@ -19,7 +42,8 @@ async function getUserWithRole(userId: string) {
     select: { id: true, name: true, email: true, role: true },
   });
   if (!user) throw new HTTPException(401, { message: "User not found" });
-  return user;
+  // An admin without the second factor gets no elevated rights.
+  return { ...user, role: effectiveRole(user) };
 }
 
 // Helper: Ensure user has at least one Lab Workspace (creates "My Lab Book" if none exists)
@@ -125,7 +149,7 @@ async function resolveLabAndPermissions(userId: string, requestedLabId?: string 
 
   const lab = await prisma.labWorkspace.findUnique({
     where: { id: labId },
-    include: { owner: true },
+    include: { owner: { select: { id: true, name: true, email: true } } },
   });
 
   if (!lab) {
@@ -175,6 +199,21 @@ async function resolveLabAndPermissions(userId: string, requestedLabId?: string 
       canGenerateReports: member.canGenerateReports,
     },
   };
+}
+
+/** Throw unless the instrument belongs to this lab: ids alone grant nothing. */
+async function requireLabInstrument(instrumentId: string, labId: string) {
+  const instrument = await prisma.instrument.findFirst({ where: { id: instrumentId, labId } });
+  if (!instrument) throw new HTTPException(404, { message: "Instrument not found" });
+  return instrument;
+}
+
+async function isLabParticipant(labId: string, userId: string) {
+  const lab = await prisma.labWorkspace.findFirst({
+    where: { id: labId, OR: [{ ownerId: userId }, { members: { some: { userId } } }] },
+    select: { id: true },
+  });
+  return Boolean(lab);
 }
 
 // Format date string YYYY-MM-DD
@@ -434,11 +473,14 @@ logbookRoutes.get("/labs/:labId/team", async (c) => {
     },
   }));
 
-  // Pending invites
-  const invites = await prisma.labInvite.findMany({
-    where: { labId, status: "PENDING" },
-    orderBy: { createdAt: "desc" },
-  });
+  // Pending invites (and their accept tokens) are for lab managers only.
+  const invites =
+    isOwner || role === "ADMIN"
+      ? await prisma.labInvite.findMany({
+          where: { labId, status: "PENDING" },
+          orderBy: { createdAt: "desc" },
+        })
+      : [];
 
   const formattedInvites = invites.map((inv) => ({
     id: inv.id,
@@ -557,10 +599,11 @@ logbookRoutes.delete("/labs/:labId/invites/:inviteId", async (c) => {
     throw new HTTPException(403, { message: "Only Lab Owner or Admin can cancel invitations" });
   }
 
-  await prisma.labInvite.update({
-    where: { id: inviteId },
+  const cancelled = await prisma.labInvite.updateMany({
+    where: { id: inviteId, labId, status: "PENDING" },
     data: { status: "CANCELLED" },
   });
+  if (cancelled.count !== 1) throw new HTTPException(404, { message: "Invitation not found" });
 
   return c.json({ success: true });
 });
@@ -589,6 +632,11 @@ logbookRoutes.post("/invites/accept", async (c) => {
       data: { status: "EXPIRED" },
     });
     throw new HTTPException(400, { message: "Invitation has expired" });
+  }
+
+  const invitee = await getUserWithRole(authUser.sub);
+  if (invitee.email.toLowerCase() !== invite.inviteeEmail.toLowerCase()) {
+    throw new HTTPException(403, { message: "This invitation was sent to a different email address" });
   }
 
   // Create LabMember record
@@ -739,8 +787,12 @@ logbookRoutes.patch("/permissions/:userId", async (c) => {
   const targetUserId = c.req.param("userId");
   const requestedLabId = c.req.query("labId");
 
-  const { lab } = await resolveLabAndPermissions(authUser.sub, requestedLabId);
+  const { lab, isOwner, role } = await resolveLabAndPermissions(authUser.sub, requestedLabId);
+  if (!isOwner && role !== "ADMIN") {
+    throw new HTTPException(403, { message: "Only Laboratory Owner/Admin can update team permissions" });
+  }
   const body = await c.req.json().catch(() => null);
+  if (!body) throw new HTTPException(400, { message: "Request body required" });
 
   const updated = await prisma.labMember.update({
     where: { labId_userId: { labId: lab.id, userId: targetUserId } },
@@ -824,13 +876,13 @@ logbookRoutes.get("/instruments/:id", async (c) => {
   const instId = c.req.param("id");
   const requestedLabId = c.req.query("labId");
 
-  const { permissions } = await resolveLabAndPermissions(authUser.sub, requestedLabId);
+  const { lab, permissions } = await resolveLabAndPermissions(authUser.sub, requestedLabId);
   if (!permissions.canViewLogbook) {
     throw new HTTPException(403, { message: "Access denied" });
   }
 
-  const instrument = await prisma.instrument.findUnique({
-    where: { id: instId },
+  const instrument = await prisma.instrument.findFirst({
+    where: { id: instId, labId: lab.id },
     include: {
       bookings: {
         where: { status: "CONFIRMED" },
@@ -908,6 +960,7 @@ logbookRoutes.patch("/instruments/:id", async (c) => {
   const body = await c.req.json().catch(() => null);
   if (!body) throw new HTTPException(400, { message: "Request body required" });
 
+  await requireLabInstrument(instId, lab.id);
   const instrument = await prisma.instrument.update({
     where: { id: instId },
     data: {
@@ -943,6 +996,7 @@ logbookRoutes.delete("/instruments/:id", async (c) => {
     throw new HTTPException(403, { message: "Only lab admins can archive instruments" });
   }
 
+  await requireLabInstrument(instId, lab.id);
   const instrument = await prisma.instrument.update({
     where: { id: instId },
     data: { status: "ARCHIVED" },
@@ -965,7 +1019,7 @@ logbookRoutes.get("/bookings", async (c) => {
   const authUser = c.get("user");
   const requestedLabId = c.req.query("labId");
 
-  const { permissions } = await resolveLabAndPermissions(authUser.sub, requestedLabId);
+  const { lab, permissions } = await resolveLabAndPermissions(authUser.sub, requestedLabId);
   if (!permissions.canViewLogbook) {
     throw new HTTPException(403, { message: "Access denied" });
   }
@@ -975,6 +1029,7 @@ logbookRoutes.get("/bookings", async (c) => {
 
   const whereClause: Record<string, unknown> = {
     status: "CONFIRMED",
+    instrument: { labId: lab.id },
   };
 
   if (instrumentId) whereClause.instrumentId = instrumentId;
@@ -1020,6 +1075,8 @@ logbookRoutes.post("/bookings", async (c) => {
   if (endDT <= startDT) {
     throw new HTTPException(400, { message: "End time must be after start time" });
   }
+
+  await requireLabInstrument(String(body.instrumentId), lab.id);
 
   // Conflict check
   const conflict = await prisma.instrumentBooking.findFirst({
@@ -1068,8 +1125,8 @@ logbookRoutes.delete("/bookings/:id", async (c) => {
 
   const { lab, permissions } = await resolveLabAndPermissions(authUser.sub, requestedLabId);
 
-  const booking = await prisma.instrumentBooking.findUnique({
-    where: { id: bookingId },
+  const booking = await prisma.instrumentBooking.findFirst({
+    where: { id: bookingId, instrument: { labId: lab.id } },
     include: { instrument: true },
   });
 
@@ -1105,7 +1162,8 @@ logbookRoutes.get("/activities", async (c) => {
   const instrumentId = c.req.query("instrumentId");
 
   const whereClause: Record<string, unknown> = {
-    OR: [{ labId: lab.id }, { labId: null }],
+    // Entries without a lab are only visible to the person who made them.
+    OR: [{ labId: lab.id }, { labId: null, userId: authUser.sub }],
   };
   if (instrumentId) whereClause.instrumentId = instrumentId;
 
@@ -1125,7 +1183,7 @@ logbookRoutes.get("/activities", async (c) => {
 logbookRoutes.get("/reports", async (c) => {
   const authUser = c.get("user");
   const requestedLabId = c.req.query("labId");
-  const { permissions } = await resolveLabAndPermissions(authUser.sub, requestedLabId);
+  const { lab, permissions } = await resolveLabAndPermissions(authUser.sub, requestedLabId);
 
   if (!permissions.canGenerateReports) {
     throw new HTTPException(403, { message: "Only authorized members can generate reports" });
@@ -1138,6 +1196,7 @@ logbookRoutes.get("/reports", async (c) => {
 
   const whereClause: Record<string, unknown> = {
     status: "CONFIRMED",
+    instrument: { labId: lab.id },
   };
 
   if (instrumentId && instrumentId !== "ALL") whereClause.instrumentId = instrumentId;
@@ -1582,6 +1641,9 @@ logbookRoutes.post("/notebook/tasks", async (c) => {
     select: { id: true, name: true, email: true },
   });
   if (!targetUser) throw new HTTPException(404, { message: "Assigned user not found" });
+  if (dbUser.role !== "ADMIN" && !(await isLabParticipant(labId, targetUser.id))) {
+    throw new HTTPException(404, { message: "Assigned user is not a member of this lab" });
+  }
 
   const task = await prisma.notebookTask.create({
     data: {
@@ -1942,6 +2004,7 @@ logbookRoutes.delete("/admin/bookings/:bookingId", async (c) => {
 logbookRoutes.get("/labs/:labId/attendance/today", async (c) => {
   const authUser = c.get("user");
   const labId = c.req.param("labId");
+  await resolveLabAndPermissions(authUser.sub, labId); // members only
   const todayStr = new Date().toISOString().split("T")[0]!;
   const todayDate = new Date(todayStr);
 
@@ -2087,6 +2150,7 @@ logbookRoutes.post("/labs/:labId/attendance/check-in", async (c) => {
   if (!body.status || !["PRESENT_ON_SITE", "WORKING_FROM_HOME", "ON_LEAVE"].includes(body.status)) {
     throw new HTTPException(400, { message: "Invalid attendance status" });
   }
+  await resolveLabAndPermissions(authUser.sub, labId); // members only
 
   const todayStr = new Date().toISOString().split("T")[0]!;
   const todayDate = new Date(todayStr);
@@ -2144,6 +2208,10 @@ logbookRoutes.post("/labs/:labId/attendance/admin-update", async (c) => {
     throw new HTTPException(403, { message: "Only Lab Owners or Admins can modify team attendance" });
   }
 
+  if (!(await isLabParticipant(labId, body.targetUserId))) {
+    throw new HTTPException(404, { message: "That person is not a member of this lab" });
+  }
+
   const targetDateStr = body.date || new Date().toISOString().split("T")[0]!;
   const targetDate = new Date(targetDateStr);
 
@@ -2177,7 +2245,8 @@ logbookRoutes.post("/labs/:labId/attendance/admin-update", async (c) => {
 // GET /logbook/labs/:labId/attendance/history - Attendance log history over date range
 logbookRoutes.get("/labs/:labId/attendance/history", async (c) => {
   const labId = c.req.param("labId");
-  const days = Number(c.req.query("days") || 30);
+  await resolveLabAndPermissions(c.get("user").sub, labId); // members only
+  const days = Math.min(366, Math.max(1, Number(c.req.query("days")) || 30));
 
   const startDate = new Date();
   startDate.setDate(startDate.getDate() - days);

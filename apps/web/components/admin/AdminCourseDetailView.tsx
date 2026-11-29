@@ -482,7 +482,7 @@ export default function AdminCourseDetailPage({ courseId }: { courseId: string }
               <p className="mt-1 text-xs text-slate-400">Learners who purchase this course will appear here</p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
               <table className="w-full text-sm">
                 <thead className="border-b border-slate-100 bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   <tr>

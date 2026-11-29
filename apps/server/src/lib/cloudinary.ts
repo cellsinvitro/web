@@ -1,4 +1,5 @@
 import { v2 as cloudinary, type UploadApiResponse } from "cloudinary";
+import { assertSafeUpload, IMAGE_UPLOAD_TYPES } from "./file-check.js";
 
 const CLOUDINARY_PREFIX = "cloudinary:";
 const UPLOAD_FOLDER = "cellsinvitro/study-materials";
@@ -51,6 +52,7 @@ export async function uploadImageToCloudinary(
   data: Buffer,
   options?: { folder?: string; publicId?: string }
 ) {
+  await assertSafeUpload(data, IMAGE_UPLOAD_TYPES);
   configureCloudinary();
 
   return new Promise<UploadApiResponse>((resolve, reject) => {
@@ -82,6 +84,16 @@ export async function uploadImageToCloudinary(
 export function getCloudinaryImageUrl(publicId: string) {
   configureCloudinary();
   return cloudinary.url(publicId, { secure: true });
+}
+
+/** A small, blurred rendition for people who have not bought the image. */
+export function getCloudinaryPreviewUrl(publicId: string) {
+  configureCloudinary();
+  return cloudinary.url(publicId, {
+    secure: true,
+    sign_url: true,
+    transformation: [{ width: 480, crop: "limit" }, { effect: "blur:900" }, { quality: 40, fetch_format: "jpg" }],
+  });
 }
 
 export async function fetchCloudinaryImage(publicId: string) {
