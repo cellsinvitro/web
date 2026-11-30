@@ -14,7 +14,7 @@
     "@repo/ui": "*",
     "@tailwindcss/postcss": "^4.3.3",
     "chart.js": "^4.5.1",
-    "next": "16.3.0",
+    "next": "16.4.6",
     "postcss": "^8.5.23",
     "react": "^19.2.0",
     "react-chartjs-2": "^5.3.1",
