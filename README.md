@@ -76,16 +76,19 @@ For image uploads, payments, email, Google sign-in or the chatbot, also fill in 
 
 ### 3. Set up the database
 
-For a new development database, create the tables directly from the schema:
+Apply the migrations:
+
+```bash
+npm run db:migrate
+```
+
+If an earlier attempt on this database stopped at `20260909100000_add_original_prices`, clear the failed record first, then run the command above again:
 
 ```bash
 cd apps/server
-npx prisma db push
+npx prisma migrate resolve --rolled-back 20260909100000_add_original_prices
 cd ../..
 ```
-
-> [!WARNING]
-> The migrations in `apps/server/prisma/migrations` do not yet create every table in the schema (the lab management and OTP tables are among those missing). Running only `npm run db:migrate` on an empty database leaves it incomplete.
 
 ### 4. Run
 
