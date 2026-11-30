@@ -1,159 +1,191 @@
-# Turborepo starter
+# CellsInVitro
 
-This Turborepo starter is maintained by the Turborepo core team.
+A cell biology learning and research platform: courses, study resources, research kits, consultancy, lab calculators and a lab management suite.
 
-## Using this example
+## Features
 
-Run the following command:
+| Area | What it covers |
+| --- | --- |
+| Courses | Courses and packages, quizzes, progress tracking, verifiable certificates |
+| Resource library | Study materials with per-user access |
+| Research kits | Catalogue, checkout, order tracking and cancellations |
+| Consultancy | Consultants, time slots and bookings |
+| Tools | IC50, molarity, dilution and cell counting calculators, with free usage limits and subscriptions |
+| Document services | Document modification requests |
+| Lab Management Suite (LMS) | CryoSearch cell banking, stock management, electronic logbook, attendance and budgets |
+| Chatbot | Biology assistant powered by Groq |
+| Admin | Users, courses, kits, resources, orders, posters, maintenance mode, monitoring and audit log |
 
-```sh
-npx create-turbo@latest
+## Tech stack
+
+- **Web:** Next.js 16, React 19, Tailwind CSS 4
+- **API:** Hono on Node.js
+- **Database:** PostgreSQL through Prisma 7 (Neon in production)
+- **Services:** Razorpay (payments), Cloudinary (images), Brevo (email), Google sign-in, Formspree (contact form)
+- **Tooling:** TypeScript, Turborepo, npm workspaces
+
+## Project structure
+
+```
+apps/
+  web/                  Next.js website (port 3001)
+  server/               Hono API (port 3000)
+    prisma/             Database schema and migrations
+    src/routes/         API routes
+    src/lib/            Business logic and integrations
+    src/middleware/     Auth, admin, CSRF, body limits, maintenance
+    tests/              End-to-end security tests
+packages/
+  ui/                   Shared React components
+  eslint-config/        Shared ESLint config
+  typescript-config/    Shared tsconfig files
+scripts/                Start, backup and install helpers
 ```
 
-## What's inside?
+The browser calls `/api/*` on the website, which forwards each request to the API. Large uploads go straight to the API.
 
-This Turborepo includes the following packages/apps:
+## Getting started
 
-### Apps and Packages
+### Prerequisites
 
-- `docs`: a [Next.js](https://nextjs.org/) app
-- `web`: another [Next.js](https://nextjs.org/) app
-- `@repo/ui`: a stub React component library shared by both `web` and `docs` applications
-- `@repo/eslint-config`: `eslint` configurations (includes `eslint-config-next` and `eslint-config-prettier`)
-- `@repo/typescript-config`: `tsconfig.json`s used throughout the monorepo
+- Node.js 22
+- npm
+- A PostgreSQL database (local or [Neon](https://neon.tech))
 
-Each package/app is 100% [TypeScript](https://www.typescriptlang.org/).
+### 1. Install
 
-### Utilities
-
-This Turborepo has some additional tools already setup for you:
-
-- [TypeScript](https://www.typescriptlang.org/) for static type checking
-- [ESLint](https://eslint.org/) for code linting
-- [Prettier](https://prettier.io) for code formatting
-
-### Build
-
-To build all apps and packages, run the following command:
-
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed (recommended):
-
-```sh
-cd my-turborepo
-turbo build
+```bash
+git clone https://github.com/cellsinvitro/web.git
+cd web
+npm install
 ```
 
-Without global `turbo`, use your package manager:
+### 2. Configure environment variables
 
-```sh
-cd my-turborepo
-npx turbo build
-npm dlx turbo build
-npm exec turbo build
+```bash
+cp apps/server/.env.example apps/server/.env
+cp apps/web/.env.example apps/web/.env
 ```
 
-You can build a specific package by using a [filter](https://turborepo.dev/docs/crafting-your-repository/running-tasks#using-filters):
+At a minimum, set these in `apps/server/.env`:
 
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed:
+- `DATABASE_URL`: your PostgreSQL connection string
+- `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET`: two different random values of at least 32 characters
 
-```sh
-turbo build --filter=docs
+For image uploads, payments, email, Google sign-in or the chatbot, also fill in the matching keys listed under [Environment variables](#environment-variables).
+
+### 3. Set up the database
+
+For a new development database, create the tables directly from the schema:
+
+```bash
+cd apps/server
+npx prisma db push
+cd ../..
 ```
 
-Without global `turbo`:
+> [!WARNING]
+> The migrations in `apps/server/prisma/migrations` do not yet create every table in the schema (the lab management and OTP tables are among those missing). Running only `npm run db:migrate` on an empty database leaves it incomplete.
 
-```sh
-npx turbo build --filter=docs
-npm exec turbo build --filter=docs
-npm exec turbo build --filter=docs
+### 4. Run
+
+```bash
+npm run dev
 ```
 
-### Develop
+| Service | URL |
+| --- | --- |
+| Website | http://localhost:3001 |
+| API | http://localhost:3000 |
+| API database health check | http://localhost:3000/health/db |
 
-To develop all apps and packages, run the following command:
+Without `BREVO_API_KEY`, verification codes are printed in the API console during development.
 
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed (recommended):
+### 5. Create the first administrator
 
-```sh
-cd my-turborepo
-turbo dev
+Register an account on the website, then promote it in the database:
+
+```sql
+UPDATE "User" SET role = 'ADMIN' WHERE email = 'you@example.com';
 ```
 
-Without global `turbo`, use your package manager:
+Sign in again. Administrators must set up two-factor sign-in before they can use the admin area at `/admin`.
 
-```sh
-cd my-turborepo
-npx turbo dev
-npm exec turbo dev
-npm exec turbo dev
+If an administrator loses both the authenticator and the recovery codes, reset two-factor sign-in on a machine with database access:
+
+```bash
+npm run admin:reset-mfa --workspace=server -- you@example.com
 ```
 
-You can develop a specific package by using a [filter](https://turborepo.dev/docs/crafting-your-repository/running-tasks#using-filters):
+## Environment variables
 
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed:
+### API (`apps/server/.env`)
 
-```sh
-turbo dev --filter=web
-```
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string (required) |
+| `DIRECT_URL` | Optional direct connection, preferred by Prisma commands and backups |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Sign-in tokens (required) |
+| `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN` | Token lifetimes |
+| `PORT` | API port, default `3000` (`npm run dev` always uses `3000`) |
+| `FRONTEND_ORIGIN` | Website address allowed to call the API |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google sign-in |
+| `GOOGLE_ALLOWED_CLIENT_IDS` | Extra OAuth clients, for example the mobile app |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Payments |
+| `ALLOW_DEV_PAYMENTS` | Development only: grant LMS access without payment when Razorpay is not configured |
+| `BREVO_API_KEY`, `EMAIL_FROM` | Email: verification codes, certificates and reminders |
+| `ADMIN_NOTIFICATION_EMAIL` | Extra recipient for administrator notifications |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Image uploads |
+| `UPLOAD_DIR`, `COURSE_UPLOAD_DIR` | Where uploaded study materials and course files are stored (default: under `apps/server/uploads`) |
+| `CERTIFICATE_SECRET` | Certificate verification |
+| `MFA_ENCRYPTION_KEY` | Encrypts two-factor secrets; keep it stable |
+| `PROXY_SHARED_SECRET` | Lets the API trust visitor addresses sent by the website |
+| `TRUSTED_PROXY_HOPS` | Number of load balancers in front of the API |
+| `TURNSTILE_SECRET_KEY` | Optional human check after repeated failed sign-ins |
+| `CLAMAV_HOST`, `CLAMAV_PORT` | Optional virus scanning of uploads |
+| `AUDIT_RETENTION_DAYS` | How long admin change records are kept |
 
-Without global `turbo`:
+### Website (`apps/web/.env`)
 
-```sh
-npx turbo dev --filter=web
-npm exec turbo dev --filter=web
-npm exec turbo dev --filter=web
-```
+| Variable | Purpose |
+| --- | --- |
+| `API_ORIGIN` | API address the website forwards to |
+| `NEXT_PUBLIC_API_URL` | API path used by the browser, default `/api` |
+| `NEXT_PUBLIC_UPLOAD_API_URL` | API address for direct uploads |
+| `NEXT_PUBLIC_FORMSPREE_ENDPOINT` | Contact form endpoint |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Chatbot key and optional model override |
+| `PROXY_SHARED_SECRET` | Same value as on the API |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Optional Turnstile site key |
 
-### Remote Caching
+Never commit `.env` files.
 
-> [!TIP]
-> Vercel Remote Cache is free for all plans. Get started today at [vercel.com](https://vercel.com/signup?utm_source=remote-cache-sdk&utm_campaign=free_remote_cache).
+## Scripts
 
-Turborepo can use a technique known as [Remote Caching](https://turborepo.dev/docs/core-concepts/remote-caching) to share cache artifacts across machines, enabling you to share build caches with your team and CI/CD pipelines.
+Run these from the repository root.
 
-By default, Turborepo will cache locally. To enable Remote Caching you will need an account with Vercel. If you don't have an account you can [create one](https://vercel.com/signup?utm_source=turborepo-examples), then enter the following commands:
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start the website and API in watch mode |
+| `npm run build` | Build all apps |
+| `npm start` | Start the built API (used in production) |
+| `npm run lint` | Lint all workspaces |
+| `npm run check-types` | Type-check all workspaces |
+| `npm run format` | Format TypeScript and Markdown with Prettier |
+| `npm run db:migrate` | Apply database migrations |
+| `npm run db:backup` | Write an encrypted database backup to `backups/` |
+| `npm run db:restore -- backups/<file>.dump.enc` | Restore a backup into a separate database |
 
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed (recommended):
+Backups need `BACKUP_PASSPHRASE` (16 or more characters) and the PostgreSQL command line tools (set `PG_BIN` if they are not on your `PATH`). Restores go into `RESTORE_DATABASE_URL`, which must differ from the live database.
 
-```sh
-cd my-turborepo
-turbo login
-```
+## Testing
 
-Without global `turbo`, use your package manager:
+`apps/server/tests/security_test.py` runs end-to-end security checks against a local API and database. It needs Python 3 and `psql`. It writes to the database, so never point it at production. See the [test instructions](apps/server/tests/README.md).
 
-```sh
-cd my-turborepo
-npx turbo login
-npm exec turbo login
-npm exec turbo login
-```
+GitHub Actions ([security.yml](.github/workflows/security.yml)) builds both apps, runs these tests, audits dependencies and scans for committed secrets on pull requests, pushes to `main` and a weekly schedule.
 
-This will authenticate the Turborepo CLI with your [Vercel account](https://vercel.com/docs/concepts/personal-accounts/overview).
+## Deployment
 
-Next, you can link your Turborepo to your Remote Cache by running the following command from the root of your Turborepo:
+- **API:** [render.yaml](render.yaml) defines the Render service. The build applies migrations, and `npm start` runs the server. A [Dockerfile](Dockerfile) is also provided; set `AUTO_MIGRATE=true` to apply migrations when the container starts.
+- **Website:** on Vercel, `API_ORIGIN` falls back to the production Render API if it is not set.
 
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed:
-
-```sh
-turbo link
-```
-
-Without global `turbo`:
-
-```sh
-npx turbo link
-npm exec turbo link
-npm exec turbo link
-```
-
-## Useful Links
-
-Learn more about the power of Turborepo:
-
-- [Tasks](https://turborepo.dev/docs/crafting-your-repository/running-tasks)
-- [Caching](https://turborepo.dev/docs/crafting-your-repository/caching)
-- [Remote Caching](https://turborepo.dev/docs/core-concepts/remote-caching)
-- [Filtering](https://turborepo.dev/docs/crafting-your-repository/running-tasks#using-filters)
-- [Configuration Options](https://turborepo.dev/docs/reference/configuration)
-- [CLI Usage](https://turborepo.dev/docs/reference/command-line-reference)
+In production the API refuses to start if either JWT secret is shorter than 32 characters or if both are the same. Set `CERTIFICATE_SECRET`, `MFA_ENCRYPTION_KEY`, `RAZORPAY_WEBHOOK_SECRET` and `PROXY_SHARED_SECRET` as well. Uploaded files that are not stored in Cloudinary are written to local disk, so put the upload directories on persistent storage.
