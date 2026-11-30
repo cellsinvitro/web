@@ -3,7 +3,7 @@
 Runs against a server using a THROWAWAY database: it creates accounts, edits
 rows directly and clears rate limits. See tests/README.md.
 """
-import base64, datetime, hashlib, hmac, json, os, socket, struct, subprocess, sys, threading, time, urllib.request, urllib.error, zlib
+import base64, datetime, hashlib, hmac, http.client, json, os, socket, struct, subprocess, sys, threading, time, zlib
 from urllib.parse import urlparse
 
 BASE = os.environ.get("TEST_BASE_URL", "http://127.0.0.1:3100")
@@ -36,12 +36,26 @@ def call(method, path, token=None, body=None, headers=None, raw=None):
         h["Content-Type"] = "application/json"
     if token:
         h["Authorization"] = "Bearer " + token
-    req = urllib.request.Request(BASE + path, data=data, headers=h, method=method)
+    parsed = urlparse(BASE)
+    conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(parsed.hostname, parsed.port, timeout=30)
+    full_path = parsed.path.rstrip("/") + path
+    send_err = None
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            status, payload, hdrs = r.status, r.read(), r.headers
-    except urllib.error.HTTPError as e:
-        status, payload, hdrs = e.code, e.read(), e.headers
+        try:
+            conn.request(method, full_path, body=data, headers=h)
+        except (BrokenPipeError, ConnectionResetError) as e:
+            # Server may reply 413 and close the socket before a large body finishes sending.
+            send_err = e
+        try:
+            r = conn.getresponse()
+        except Exception:
+            if send_err is not None:
+                raise send_err
+            raise
+        status, payload, hdrs = r.status, r.read(), r.headers
+    finally:
+        conn.close()
     try:
         payload = json.loads(payload)
     except Exception:
