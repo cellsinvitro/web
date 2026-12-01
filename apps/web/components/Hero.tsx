@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 
 export default function Hero() {
@@ -29,8 +30,9 @@ export default function Hero() {
       }
     };
 
-    // Attempt playback once ready
+    // Attempt playback once ready (and reveal immediately if already buffered pre-hydration)
     if (video.readyState >= 2) {
+      setIsVideoLoaded(true);
       attemptPlay();
     } else {
       video.addEventListener("canplay", attemptPlay, { once: true });
@@ -75,11 +77,24 @@ export default function Hero() {
       className="relative min-h-screen overflow-hidden bg-white"
     >
       {/* Background Media Container */}
-      <div className="absolute inset-0 bg-slate-900">
+      <div className="absolute inset-0 bg-slate-100">
+        {/* Instant first-frame poster while video buffers or if playback errors */}
+        <Image
+          src="/images/cell-division-poster.webp"
+          alt=""
+          aria-hidden="true"
+          fill
+          priority
+          unoptimized
+          className="object-cover"
+        />
+
         {/* Video Element with Autoplay Resilience */}
         {!hasError && (
           <video
             ref={videoRef}
+            src="/videos/cell-division.mp4"
+            poster="/images/cell-division-poster.webp"
             autoPlay
             muted
             loop
@@ -88,16 +103,15 @@ export default function Hero() {
             disablePictureInPicture
             disableRemotePlayback
             onLoadedData={() => setIsVideoLoaded(true)}
+            onCanPlay={() => setIsVideoLoaded(true)}
             onPlaying={() => setIsVideoLoaded(true)}
             onError={() => {
               setHasError(true);
             }}
-            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-1000 ${
+            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${
               isVideoLoaded ? "opacity-100" : "opacity-0"
             }`}
-          >
-            <source src="/videos/cell-division.mp4" type="video/mp4" />
-          </video>
+          />
         )}
 
         {/* Soft readability overlay */}
