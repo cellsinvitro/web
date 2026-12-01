@@ -22,8 +22,6 @@ const DESCRIPTIONS: Array<[string, RegExp, string]> = [
   ["POST", /^\/auth\/register$/, "Created an account"],
   ["POST", /^\/auth\/password\/request$/, "Asked to reset a password"],
   ["POST", /^\/auth\/password\/reset$/, "Reset a password"],
-  ["POST", /^\/auth\/mfa\/enable$/, "Set up two-factor sign-in"],
-  ["POST", /^\/auth\/mfa\/verify$/, "Passed two-factor sign-in"],
   ["DELETE", /^\/auth\/sessions\/[^/]+$/, "Signed out a device"],
   ["POST", /^\/auth\/sessions\/revoke-all$/, "Signed out other devices"],
   ["POST", /^\/auth\/send-otp$/, "Requested an email code"],

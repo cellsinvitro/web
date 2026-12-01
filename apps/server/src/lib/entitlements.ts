@@ -1,6 +1,5 @@
 import { HTTPException } from "hono/http-exception";
 import { prisma } from "./prisma.js";
-import { effectiveRole } from "./request-context.js";
 
 /**
  * Which Lab Management Suite modules someone has paid for. Inside a lab, the
@@ -30,7 +29,7 @@ export async function userHasSection(userId: string, section: LmsSection) {
     select: { id: true, role: true },
   });
   if (!user) return false;
-  if (effectiveRole(user) === "ADMIN") return true;
+  if (user.role === "ADMIN") return true;
   const access = await prisma.lmsAccess.findFirst({
     where: { userId, ...activeAccess([section, "lms_full"]) },
     select: { id: true },
@@ -59,7 +58,7 @@ export async function requireLabSection(labId: string, userId: string, section: 
     where: { id: userId },
     select: { id: true, role: true },
   });
-  if (caller && effectiveRole(caller) === "ADMIN") return;
+  if (caller && caller.role === "ADMIN") return;
 
   throw new HTTPException(403, {
     message:

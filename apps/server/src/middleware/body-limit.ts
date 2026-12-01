@@ -1,7 +1,7 @@
 import { createMiddleware } from "hono/factory";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
-import { authenticate, isVerifiedAdmin } from "../lib/request-context.js";
+import { authenticate, isAdminAuth } from "../lib/request-context.js";
 
 const MB = 1024 * 1024;
 const DEFAULT_LIMIT = 1 * MB;
@@ -41,7 +41,7 @@ function limiter(bytes: number) {
 export const requestSizeLimit = createMiddleware(async (c, next) => {
   const rule = RULES.find((entry) => entry.path.test(c.req.path));
   let bytes = rule?.bytes ?? DEFAULT_LIMIT;
-  // Large admin allowances are only for signed-in, verified administrators.
-  if (rule?.admin && !isVerifiedAdmin(await authenticate(c))) bytes = DEFAULT_LIMIT;
+  // Large admin allowances are only for signed-in administrators.
+  if (rule?.admin && !isAdminAuth(await authenticate(c))) bytes = DEFAULT_LIMIT;
   return limiter(bytes)(c, next);
 });

@@ -12,7 +12,6 @@ export type RequestAuth = {
   email: string;
   role: UserRole;
   sessionId: string;
-  mfaVerified: boolean;
 };
 
 export type RequestStore = { auth: RequestAuth | null; ip: string | null };

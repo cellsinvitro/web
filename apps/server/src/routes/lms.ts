@@ -9,7 +9,6 @@ import {
 } from "../lib/razorpay.js";
 import { notifyLmsPaymentCompleted } from "../lib/email.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
-import { effectiveRole } from "../lib/request-context.js";
 import { sectionsSharedWith } from "../lib/entitlements.js";
 import { completePayment, lmsSectionsFor } from "../lib/fulfillment.js";
 import {
@@ -59,7 +58,7 @@ lmsRoutes.put("/settings", requireAuth, async (c) => {
     select: { id: true, role: true },
   });
 
-  if (!user || effectiveRole(user) !== "ADMIN") {
+  if (!user || user.role !== "ADMIN") {
     throw new HTTPException(403, { message: "Admin privileges required to update LMS settings" });
   }
 
@@ -105,7 +104,7 @@ lmsRoutes.get("/access", requireAuth, async (c) => {
   });
 
   // ADMIN gets full access to all sections automatically
-  if (user && effectiveRole(user) === "ADMIN") {
+  if (user && user.role === "ADMIN") {
     return c.json({
       isAdmin: true,
       hasFullAccess: true,

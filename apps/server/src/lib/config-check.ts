@@ -23,7 +23,6 @@ export function assertSafeConfiguration() {
 
   const recommended: Record<string, string> = {
     CERTIFICATE_SECRET: "certificates fall back to a value derived from JWT_REFRESH_SECRET",
-    MFA_ENCRYPTION_KEY: "rotating JWT_REFRESH_SECRET will break existing two-factor setups",
     RAZORPAY_WEBHOOK_SECRET: "payments confirmed or refunded outside the browser are not picked up",
     PROXY_SHARED_SECRET: "per-address rate limits rely on a header callers can forge",
   };

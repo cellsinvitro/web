@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { isAdmin } from "@/lib/admin";
 import AdminLoader from "@/components/AdminLoader";
-import MfaGate from "@/components/MfaGate";
 
 export default function AdminGuard({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -26,5 +25,5 @@ export default function AdminGuard({ children }: { children: ReactNode }) {
     return <AdminLoader fullScreen />;
   }
 
-  return <MfaGate>{children}</MfaGate>;
+  return <>{children}</>;
 }

@@ -11,8 +11,7 @@
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
     "db:generate": "prisma generate",
-    "db:push": "prisma db push",
-    "admin:reset-mfa": "tsx src/scripts/reset-mfa.ts"
+    "db:push": "prisma db push"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
@@ -28,7 +27,6 @@
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.20.2",
     "pg": "^8.14.0",
-    "qrcode": "^1.5.4",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {

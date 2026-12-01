@@ -12,7 +12,7 @@ const IGNORED = new Set([
   "LogbookActivity", "NotebookActivityLog", "StockActivityLog", "ToolDailyUsage", "ToolSubscriptionAudit",
 ]);
 const WRITES = new Set(["create", "createMany", "update", "updateMany", "upsert", "delete", "deleteMany"]);
-const SECRET = /password|secret|token|codehash|recovery|totp/i;
+const SECRET = /password|secret|token|codehash|recovery/i;
 const MAX_TEXT = 500;
 const MAX_ROWS = 25;
 
@@ -43,7 +43,7 @@ export function withAuditTrail(base: PrismaClient): PrismaClient {
         async $allOperations({ model, operation, args, query }) {
           const request = currentRequest();
           const actor = request?.auth;
-          if (!actor || actor.role !== "ADMIN" || !actor.mfaVerified || IGNORED.has(model) || !WRITES.has(operation)) {
+          if (!actor || actor.role !== "ADMIN" || IGNORED.has(model) || !WRITES.has(operation)) {
             return query(args);
           }
 

@@ -5,7 +5,6 @@ import { prisma } from "../lib/prisma.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
 import { sendCryoInviteEmail } from "../lib/email.js";
 import { rateLimit } from "../lib/rate-limit.js";
-import { effectiveRole } from "../lib/request-context.js";
 import { requireSection } from "../lib/entitlements.js";
 
 export const cryoSearchRoutes = new Hono<{ Variables: AuthVariables }>();
@@ -155,7 +154,7 @@ async function hasRepoAccess(userId: string): Promise<boolean> {
     where: { id: userId },
     select: { id: true, role: true },
   });
-  if (user && effectiveRole(user) === "ADMIN") return true;
+  if (user && user.role === "ADMIN") return true;
 
   const access = await prisma.lmsAccess.findFirst({
     where: {

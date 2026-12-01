@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth, type AuthVariables } from "../middleware/auth.js";
-import { effectiveRole } from "../lib/request-context.js";
 import { requireLabSection } from "../lib/entitlements.js";
 import crypto from "node:crypto";
 import { sendLogbookInviteEmail } from "../lib/email.js";
@@ -42,8 +41,7 @@ async function getUserWithRole(userId: string) {
     select: { id: true, name: true, email: true, role: true },
   });
   if (!user) throw new HTTPException(401, { message: "User not found" });
-  // An admin without the second factor gets no elevated rights.
-  return { ...user, role: effectiveRole(user) };
+  return user;
 }
 
 // Helper: Ensure user has at least one Lab Workspace (creates "My Lab Book" if none exists)

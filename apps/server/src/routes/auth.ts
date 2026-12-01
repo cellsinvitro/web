@@ -26,7 +26,6 @@ import { requireAuth, type AuthVariables } from "../middleware/auth.js";
 import { requireAdmin } from "../middleware/admin.js";
 import { authenticate } from "../lib/request-context.js";
 import { googleAuthRoutes } from "./google.js";
-import { mfaRoutes } from "./mfa.js";
 import {
   sendOtpEmail,
   isEmailConfigured,
@@ -165,7 +164,6 @@ async function signIn(c: Context, user: Parameters<typeof issueTokenPair>[0], st
 export const authRoutes = new Hono<{ Variables: AuthVariables }>();
 
 authRoutes.route("/google", googleAuthRoutes);
-authRoutes.route("/mfa", mfaRoutes);
 
 authRoutes.post("/register", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as RegisterBody;

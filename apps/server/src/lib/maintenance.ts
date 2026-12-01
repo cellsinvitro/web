@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import type { MaintenanceScope } from "../generated/prisma/client.js";
-import { authenticate, isVerifiedAdmin } from "./request-context.js";
+import { authenticate, isAdminAuth } from "./request-context.js";
 import { prisma } from "./prisma.js";
 
 export type MaintenanceRuleInput = {
@@ -49,5 +49,5 @@ export async function findMatchingMaintenanceRule(
 }
 
 export async function isAdminRequest(c: Context) {
-  return isVerifiedAdmin(await authenticate(c));
+  return isAdminAuth(await authenticate(c));
 }

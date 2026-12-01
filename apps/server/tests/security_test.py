@@ -3,7 +3,7 @@
 Runs against a server using a THROWAWAY database: it creates accounts, edits
 rows directly and clears rate limits. See tests/README.md.
 """
-import base64, datetime, hashlib, hmac, http.client, json, os, socket, struct, subprocess, sys, threading, time, zlib
+import base64, datetime, hashlib, hmac, http.client, json, os, socket, subprocess, sys, threading, time, zlib
 from urllib.parse import urlparse
 
 BASE = os.environ.get("TEST_BASE_URL", "http://127.0.0.1:3100")
@@ -74,13 +74,6 @@ def otp(email, purpose, code="123456"):
         (gen_random_uuid()::text,'{email}','{h}','{purpose}', now() at time zone 'utc' + interval '10 minutes')""")
 
 
-def totp(secret, offset=0):
-    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
-    digest = hmac.new(key, struct.pack(">Q", int(time.time() // 30) + offset), hashlib.sha1).digest()
-    start = digest[-1] & 15
-    return f"{(struct.unpack('>I', digest[start:start + 4])[0] & 0x7fffffff) % 1000000:06d}"
-
-
 def signup(name, admin=False):
     email = f"{name}{RUN}@example.test"
     otp(email, "REGISTRATION")
@@ -89,12 +82,6 @@ def signup(name, admin=False):
     user = {"id": b["user"]["id"], "email": email, "token": b["accessToken"]}
     if admin:
         sql(f"""UPDATE "User" SET role='ADMIN' WHERE id='{user['id']}'""")
-        s, setup, _ = call("POST", "/auth/mfa/setup", user["token"], {})
-        assert s == 200, (s, setup)
-        # Enrol with the previous step's code so the current one is still unused.
-        s, done, _ = call("POST", "/auth/mfa/enable", user["token"], {"code": totp(setup["secret"], -1)})
-        assert s == 200, (s, done)
-        user.update(secret=setup["secret"], recovery=done["recoveryCodes"])
     return user
 
 
@@ -428,39 +415,6 @@ check("correct CSRF token accepted", call("PATCH", "/auth/me", body={"name": "Sa
 s, body, _ = call("POST", "/auth/refresh", body={}, headers=ck)
 check("browser refresh returns no token", s == 200 and "accessToken" not in body, body)
 
-print("--- administrator two-factor")
-age_rate_limits()
-newadmin = signup("fresh")
-sql(f"""UPDATE "User" SET role='ADMIN' WHERE id='{newadmin['id']}'""")
-s, b, _ = call("GET", "/admin/users", newadmin["token"])
-check("admin without two-factor is blocked", s == 403 and b.get("code") == "MFA_SETUP_REQUIRED", (s, b))
-check("unverified admin gets no elevated rights elsewhere", call("GET", "/logbook/admin/overview", newadmin["token"])[0] == 403 and call("GET", "/lms/access", newadmin["token"])[1]["isAdmin"] is False)
-sql(f"""UPDATE "Session" SET "createdAt" = "createdAt" - interval '1 hour' WHERE "userId"='{newadmin['id']}'""")
-s, b, _ = call("POST", "/auth/mfa/setup", newadmin["token"], {})
-check("old sessions cannot enrol a second factor", s == 403 and b.get("code") == "REAUTH_REQUIRED", (s, b))
-check("normal user cannot enrol", call("POST", "/auth/mfa/setup", bob["token"], {})[0] == 403)
-stored = sql(f"""SELECT "totpSecret" FROM "User" WHERE id='{admin['id']}'""")
-check("two-factor secret is encrypted at rest", stored and admin["secret"] not in stored)
-check("recovery codes are stored hashed", admin["recovery"][0] not in sql(f"""SELECT array_to_string("recoveryCodes", ',') FROM "User" WHERE id='{admin['id']}'"""))
-s, fresh_login, _ = raw_login(admin["email"], PASSWORD)
-tok = fresh_login["accessToken"]
-s, b, _ = call("GET", "/admin/users", tok)
-check("each new sign-in needs the code again", s == 403 and b.get("code") == "MFA_REQUIRED", (s, b))
-code = totp(admin["secret"])
-s = call("POST", "/auth/mfa/verify", tok, {"code": code})[0]
-check("correct code unlocks the admin area", s == 200 and call("GET", "/admin/users", tok)[0] == 200, s)
-s, again, _ = raw_login(admin["email"], PASSWORD)
-check("a used code cannot be replayed", call("POST", "/auth/mfa/verify", again["accessToken"], {"code": code})[0] == 400)
-check("recovery code works once", call("POST", "/auth/mfa/verify", again["accessToken"], {"code": admin["recovery"][0]})[0] == 200)
-s, third, _ = raw_login(admin["email"], PASSWORD)
-check("recovery code cannot be reused", call("POST", "/auth/mfa/verify", third["accessToken"], {"code": admin["recovery"][0]})[0] == 400)
-age_rate_limits()
-codes = [call("POST", "/auth/mfa/verify", third["accessToken"], {"code": "000000"})[0] for _ in range(6)]
-check("two-factor guessing locks", codes == [400] * 5 + [429], codes)
-check("admin cannot reset their own second factor", call("POST", f"/admin/users/{admin['id']}/mfa/reset", admin["token"], {})[0] == 400)
-second = signup("second", True)
-check("another admin can reset it", call("POST", f"/admin/users/{second['id']}/mfa/reset", admin["token"], {})[0] == 200 and call("GET", "/auth/me", second["token"])[0] == 401)
-
 print("--- upload token")
 s, b, _ = call("POST", "/auth/upload-token", admin["token"], {})
 upload = b.get("token", "")
@@ -703,7 +657,7 @@ s, alerts, _ = call("GET", "/admin/security/events?open=true", admin["token"])
 types = {e["type"] for e in alerts.get("events", [])}
 check("serious events raise alerts", s == 200 and "ADMIN_GRANTED" in types, types)
 all_types = sql('SELECT string_agg(DISTINCT type, \',\') FROM "SecurityEvent"')
-for kind in ("LOGIN_LOCKOUT", "MFA_LOCKOUT", "REFRESH_TOKEN_REUSE", "ADMIN_ACCESS_DENIED", "WEBHOOK_BAD_SIGNATURE", "MALWARE_UPLOAD", "CSRF_REJECTED", "CODE_GUESSING"):
+for kind in ("LOGIN_LOCKOUT", "REFRESH_TOKEN_REUSE", "ADMIN_ACCESS_DENIED", "WEBHOOK_BAD_SIGNATURE", "MALWARE_UPLOAD", "CSRF_REJECTED", "CODE_GUESSING"):
     check(f"alert recorded: {kind}", kind in all_types, all_types)
 doomed = signup("doomed")
 s, b, _ = call("DELETE", f"/admin/users/{doomed['id']}", admin["token"])

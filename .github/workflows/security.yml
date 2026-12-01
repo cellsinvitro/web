@@ -32,7 +32,6 @@ jobs:
       PORT: "3100"
       JWT_ACCESS_SECRET: local-test-access-secret-0123456789abcdef
       JWT_REFRESH_SECRET: local-test-refresh-secret-0123456789abcdef
-      MFA_ENCRYPTION_KEY: local-mfa-encryption-key
       CERTIFICATE_SECRET: local-test-certificate-secret
       RAZORPAY_KEY_ID: rzp_test_localonly
       RAZORPAY_KEY_SECRET: local-razorpay-secret

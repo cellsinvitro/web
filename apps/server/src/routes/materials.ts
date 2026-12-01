@@ -14,7 +14,7 @@ import {
   toPublicStudyMaterial,
   toPublicStudyMaterialFile,
 } from "../lib/study-materials.js";
-import { authenticate, effectiveRole } from "../lib/request-context.js";
+import { authenticate } from "../lib/request-context.js";
 import { buildLockedPreview } from "../lib/preview.js";
 
 export const materialsRoutes = new Hono();
@@ -22,7 +22,7 @@ export const materialsRoutes = new Hono();
 async function getRequestUser(c: any) {
   const auth = await authenticate(c);
   if (!auth) return null;
-  return { sub: auth.userId, role: effectiveRole({ id: auth.userId, role: auth.role }) };
+  return { sub: auth.userId, role: auth.role };
 }
 
 materialsRoutes.get("/", async (c) => {

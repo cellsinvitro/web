@@ -1,6 +1,5 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import type { UserRole } from "../generated/prisma/client.js";
 import { requestStorage as storage, type RequestAuth } from "./request-store.js";
 import { getClientIp } from "./rate-limit.js";
 import { prisma } from "./prisma.js";
@@ -45,7 +44,6 @@ async function load(c: Context): Promise<RequestAuth | null> {
       userId: true,
       revokedAt: true,
       expiresAt: true,
-      mfaVerifiedAt: true,
       lastUsedAt: true,
       user: { select: { email: true, role: true } },
     },
@@ -65,7 +63,6 @@ async function load(c: Context): Promise<RequestAuth | null> {
     email: session.user.email,
     role: session.user.role,
     sessionId: payload.sid,
-    mfaVerified: Boolean(session.mfaVerifiedAt),
   };
 }
 
@@ -83,17 +80,6 @@ export function authenticate(c: Context) {
   return result;
 }
 
-/**
- * The role to act on. An administrator who has not passed two-factor sign-in in
- * this session is treated as an ordinary user everywhere.
- */
-export function effectiveRole(user: { id: string; role: UserRole }): UserRole {
-  if (user.role !== "ADMIN") return user.role;
-  const auth = storage.getStore()?.auth;
-  if (auth && auth.userId === user.id && !auth.mfaVerified) return "USER";
-  return user.role;
-}
-
-export function isVerifiedAdmin(auth: RequestAuth | null) {
-  return Boolean(auth && auth.role === "ADMIN" && auth.mfaVerified);
+export function isAdminAuth(auth: RequestAuth | null) {
+  return Boolean(auth && auth.role === "ADMIN");
 }

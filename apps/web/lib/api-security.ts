@@ -43,47 +43,6 @@ export function revokeOtherSessions() {
   });
 }
 
-// ─── Two-factor sign-in ──────────────────────────────────────────────────────
-
-export type MfaStatus = {
-  required: boolean;
-  enrolled: boolean;
-  verified: boolean;
-  recoveryCodesLeft: number;
-};
-
-export function fetchMfaStatus() {
-  return apiFetch<MfaStatus>("/auth/mfa/status");
-}
-
-export function startMfaSetup() {
-  return apiFetch<{ secret: string; otpauthUrl: string; qrDataUrl: string }>("/auth/mfa/setup", {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
-}
-
-export function enableMfa(code: string) {
-  return apiFetch<{ recoveryCodes: string[] }>("/auth/mfa/enable", {
-    method: "POST",
-    body: JSON.stringify({ code }),
-  });
-}
-
-export function verifyMfa(code: string) {
-  return apiFetch<{ success: boolean }>("/auth/mfa/verify", {
-    method: "POST",
-    body: JSON.stringify({ code }),
-  });
-}
-
-export function resetUserMfa(userId: string) {
-  return apiFetch<{ success: boolean }>(`/admin/users/${userId}/mfa/reset`, {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
-}
-
 // ─── Alerts and admin changes ────────────────────────────────────────────────
 
 export type SecurityEvent = {

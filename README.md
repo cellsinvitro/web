@@ -112,13 +112,7 @@ Register an account on the website, then promote it in the database:
 UPDATE "User" SET role = 'ADMIN' WHERE email = 'you@example.com';
 ```
 
-Sign in again. Administrators must set up two-factor sign-in before they can use the admin area at `/admin`.
-
-If an administrator loses both the authenticator and the recovery codes, reset two-factor sign-in on a machine with database access:
-
-```bash
-npm run admin:reset-mfa --workspace=server -- you@example.com
-```
+Sign in again to use the admin area at `/admin`.
 
 ## Environment variables
 
@@ -141,7 +135,6 @@ npm run admin:reset-mfa --workspace=server -- you@example.com
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Image uploads |
 | `UPLOAD_DIR`, `COURSE_UPLOAD_DIR` | Where uploaded study materials and course files are stored (default: under `apps/server/uploads`) |
 | `CERTIFICATE_SECRET` | Certificate verification |
-| `MFA_ENCRYPTION_KEY` | Encrypts two-factor secrets; keep it stable |
 | `PROXY_SHARED_SECRET` | Lets the API trust visitor addresses sent by the website |
 | `TRUSTED_PROXY_HOPS` | Number of load balancers in front of the API |
 | `TURNSTILE_SECRET_KEY` | Optional human check after repeated failed sign-ins |
@@ -191,4 +184,4 @@ GitHub Actions ([security.yml](.github/workflows/security.yml)) builds both apps
 - **API:** [render.yaml](render.yaml) defines the Render service. The build applies migrations, and `npm start` runs the server. A [Dockerfile](Dockerfile) is also provided; set `AUTO_MIGRATE=true` to apply migrations when the container starts.
 - **Website:** on Vercel, `API_ORIGIN` falls back to the production Render API if it is not set.
 
-In production the API refuses to start if either JWT secret is shorter than 32 characters or if both are the same. Set `CERTIFICATE_SECRET`, `MFA_ENCRYPTION_KEY`, `RAZORPAY_WEBHOOK_SECRET` and `PROXY_SHARED_SECRET` as well. Uploaded files that are not stored in Cloudinary are written to local disk, so put the upload directories on persistent storage.
+In production the API refuses to start if either JWT secret is shorter than 32 characters or if both are the same. Set `CERTIFICATE_SECRET`, `RAZORPAY_WEBHOOK_SECRET` and `PROXY_SHARED_SECRET` as well. Uploaded files that are not stored in Cloudinary are written to local disk, so put the upload directories on persistent storage.

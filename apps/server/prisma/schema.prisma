@@ -52,11 +52,6 @@ model User {
   toolSubscriptionAudits ToolSubscriptionAudit[] @relation("ToolAuditActor")
   activityEvents         ActivityEvent[]
   sessions               Session[]
-  /// Admin two-factor sign-in. The secret is stored encrypted.
-  totpSecret             String?
-  totpEnabledAt          DateTime?
-  totpLastStep           Int?
-  recoveryCodes          String[]                @default([])
 }
 
 model MaintenanceRule {
@@ -94,8 +89,6 @@ model RefreshToken {
 model Session {
   id            String         @id @default(cuid())
   userId        String
-  /// Whether the second factor was passed in this session.
-  mfaVerifiedAt DateTime?
   ip            String?
   userAgent     String?
   createdAt     DateTime       @default(now())
