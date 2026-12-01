@@ -15,20 +15,19 @@
     "admin:reset-mfa": "tsx src/scripts/reset-mfa.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^1.14.0",
-    "@prisma/adapter-pg": "^7.9.1",
-    "@prisma/client": "^7.9.1",
+    "@hono/node-server": "^2.1.11",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "@types/nodemailer": "^8.0.2",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.10.1",
     "dotenv": "^16.4.7",
-    "hono": "^4.7.0",
+    "hono": "^4.13.23",
     "jose": "^6.2.9",
-    "nodemailer": "^10.0.13",
+    "nodemailer": "^10.6.2",
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.20.2",
     "pg": "^8.14.0",
-    "prisma": "^7.9.1",
     "qrcode": "^1.5.4",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
@@ -41,6 +40,7 @@
     "@types/pg": "^8.11.11",
     "cross-env": "^10.0.1",
     "eslint": "^9.39.1",
+    "prisma": "^7.10.1",
     "tsx": "^4.19.3",
     "typescript": "5.9.2"
   }
